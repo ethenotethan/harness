@@ -127,14 +127,28 @@ shell is the gateway owner's account. So a mention is answered with a `failed`
 reply, and no session is started, until the channel's profile
 
 - exists,
-- is not the gateway's own (launch) profile, and
+- is not the gateway's own (launch) profile,
+- has had the owner's memory cleared from it (`forum.memory_cleared: true`,
+  written by setup) or holds no built-in memory file,
+- has no external memory provider (`memory.provider`), unless its
+  `config.yaml` says `forum.allow_shared_memory: true`, and
 - runs its terminal on a backend other than `local` (its `config.yaml`, or
   `TERMINAL_BACKEND` in its `.env`), unless its `config.yaml` says
   `forum.allow_unsandboxed_agent: true`.
 
-`forum.agent.setup` makes a profile meet all three. A missing profile is
-created as a clone of the gateway's own: its model settings, keys, persona and
-skills, and none of its memory, sessions or artifacts. Then its terminal is set
+Memory is the reason for the middle two. A profile clone copies the source's
+`memories/MEMORY.md` and `memories/USER.md`, which go into the agent's prompt.
+And an external provider such as Honcho keeps one workspace and one user peer
+per gateway, shared by every profile: an agent using it is given the owner's
+user model and can query it, and what coworkers say would be recorded as the
+owner's.
+
+`forum.agent.setup` makes a profile meet all of them. A missing profile is
+created as a clone of the gateway's own: its model settings, keys, persona
+(`SOUL.md`) and skills. The built-in memory files the clone copied are deleted
+once, and `memory.provider` is removed, so the agent starts knowing nothing
+about the owner; what it notes for itself afterwards is kept. It has no
+sessions or artifacts of the owner's. Then its terminal is set
 to the `docker` backend with only the given `folders` mounted (under
 `/workspace/<name>`, read-only unless `write`), nothing forwarded from the
 host environment, and inherited `mcp_servers` removed. A folder is refused when
@@ -145,7 +159,9 @@ agent should have. The profile's `config.yaml` is rewritten without its
 comments. `docker_available` says whether a `docker` command was found; without
 one the agent's shell tools will fail.
 
-What setup cannot judge is the keys themselves: a cloned key that reaches a
+What setup cannot judge is what the owner wrote into the things it keeps: a
+persona or a skill that says something private still says it to the forum
+agent. Nor can it judge the keys themselves: a cloned key that reaches a
 private account is still a key the forum agent holds. Review `keys`.
 
 A turn that stops to ask for approval waits until the owner opens its session
