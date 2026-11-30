@@ -321,7 +321,15 @@ def answer(server, *, channel: dict, message: dict, placeholder: dict) -> None:
             return settle("That session is in the middle of another turn. Mention @portal again in a moment.",
                           "failed", key)
 
+        heard = threading.Event()
+
         def on_terminal(result) -> None:
+            # Called once with the turn's outcome, and once more when its thread
+            # ends (methods_prompt.py), which is the only word there is when the
+            # agent never started. Whichever comes first settles the reply.
+            if heard.is_set():
+                return
+            heard.set()
             if not continuing:
                 # A turn that fails never applies the title the session was created with,
                 # and the list would show the forum preamble. Name it either way.
@@ -336,6 +344,8 @@ def answer(server, *, channel: dict, message: dict, placeholder: dict) -> None:
                 settle(text, "", key)
             elif status == "cancelled":
                 settle("The turn was stopped before a reply was written.", "failed", key)
+            elif result.get("fallback"):
+                settle(f"The agent could not answer: {result.get('error') or 'it did not start'}.", "failed", key)
             else:
                 settle(str(result.get("error") or text or "The turn ended without a reply."), "failed", key)
 
