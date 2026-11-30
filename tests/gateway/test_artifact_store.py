@@ -456,3 +456,35 @@ def test_agent_tool_category_surface(artifact_home):
 
     missing = json.loads(artifact_tool("categorize", id="nope", category="Work"))
     assert missing["success"] is False
+
+
+def test_links_between_html_artifacts_are_read_from_anchor_hrefs(artifact_home):
+    from tui_gateway import artifact_store as store
+
+    html = (
+        '<a href="artifact:q3-report">Q3</a> <a href=\'artifact://team.roster#top\'>Team</a> '
+        '<a HREF="artifact:q3-report?x=1">again</a> <a href="https://example.com/artifact:nope">web</a> '
+        '<a href="artifact:-bad">bad id</a> <p>artifact:prose is not a link</p>'
+    )
+    assert store.linked_artifact_ids(html) == ["q3-report", "team.roster"]
+    assert store.linked_artifact_ids("") == []
+
+
+def test_agent_tool_reports_links_to_artifacts_that_do_not_exist(artifact_home):
+    from tools.artifact_tool import artifact_tool
+
+    def tool(**kwargs):
+        return json.loads(artifact_tool(**kwargs))
+
+    index = '<a href="artifact:index">home</a> <a href="artifact:page-one">One</a> <a href="artifact:page-two">Two</a>'
+    assert tool(action="set", id="index", kind="html", content=index)["missing_links"] == ["page-one", "page-two"]
+
+    assert "missing_links" not in tool(
+        action="set", id="page-one", kind="html", content='<a href="artifact:index">Back</a>'
+    )
+    assert tool(action="set", id="index", kind="html", content=index)["missing_links"] == ["page-two"]
+
+    # Only html is rendered as a document whose anchors the client follows.
+    assert "missing_links" not in tool(
+        action="set", id="notes", kind="markdown", content='<a href="artifact:nowhere">x</a>'
+    )

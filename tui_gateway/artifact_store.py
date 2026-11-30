@@ -426,6 +426,30 @@ def list_categories() -> list[dict]:
     ]
 
 
+# `<a href="artifact:<id>">` in an `html` artifact is a link the client
+# follows to another artifact. `artifact://<id>` is accepted too, since both
+# spellings get written; a query or fragment after the id is ignored.
+_LINK_RE = re.compile(
+    r"""href\s*=\s*["']?artifact:(?://)?([a-zA-Z0-9][a-zA-Z0-9._-]{0,127})(?=["'\s>?#/]|$)""",
+    re.IGNORECASE,
+)
+
+
+def linked_artifact_ids(content: str) -> list[str]:
+    """Ids an HTML document links to, in first-seen order without repeats."""
+    return list(dict.fromkeys(_LINK_RE.findall(content or "")))
+
+
+def missing_links(artifact_id: str, content: str) -> list[str]:
+    """Linked ids that name no stored artifact. A link to itself is not
+    missing: it is a no-op in the client, not a dead end."""
+    index = _read_json(_index_file(), {})
+    return [
+        target for target in linked_artifact_ids(content)
+        if target != artifact_id and target not in index
+    ]
+
+
 def get_artifact(artifact_id: str) -> Optional[dict]:
     with _lock:
         return _read_json(_index_file(), {}).get((artifact_id or "").strip())
