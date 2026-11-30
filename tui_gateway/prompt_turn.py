@@ -921,6 +921,10 @@ def _complete_turn_payload(session: dict, st: _TurnRun, status_note: str | None,
     raw, status, last_reasoning = _turn_outcome(result, _error_surface)
     if _is_bot_mode_session(session):
         raw = _bot_mode_delivery_text(raw, successful=status == "complete")
+    if status == "complete" and isinstance(raw, str):
+        from tui_gateway.media_transport import transform_media_refs
+        from tui_gateway.session_registry import _session_lookup_key
+        raw = transform_media_refs(raw, _session_lookup_key(session, fallback="session"))
     payload = {"text": raw, "usage": _get_usage(agent), "status": status}
     if receipt := _persisted_turn_receipt(st, raw, status):
         payload["persisted_turn"] = receipt

@@ -19,10 +19,11 @@ from __future__ import annotations
 import hmac
 import logging
 import mimetypes
-import os
 import shutil
 import uuid
 from pathlib import Path
+
+from hermes_constants import get_hermes_home
 
 _log = logging.getLogger(__name__)
 
@@ -30,7 +31,8 @@ _log = logging.getLogger(__name__)
 # Configuration
 # ---------------------------------------------------------------------------
 
-DEFAULT_SERVE_ROOT = Path(os.path.expanduser("~/.hermes/served-files"))
+def _default_serve_root() -> Path:
+    return get_hermes_home() / "served-files"
 
 # How long a file stays available after the session ends (seconds).
 # 1 hour is enough for the user to open the native app and view files
@@ -54,7 +56,7 @@ def register_file(
     Returns a dict with keys ``id``, ``name``, ``mime_type``, ``size``,
     ``url``, ``disposition``, or ``None`` if the source doesn't exist.
     """
-    root = serve_root or DEFAULT_SERVE_ROOT
+    root = serve_root or _default_serve_root()
     src = Path(source_path)
     if not src.exists() or not src.is_file():
         _log.debug("register_file: source not found: %s", source_path)
@@ -94,7 +96,7 @@ def resolve_file(
     Returns the absolute path if the file exists inside the serve root,
     or ``None`` if not found or if path traversal is detected.
     """
-    root = (serve_root or DEFAULT_SERVE_ROOT).resolve()
+    root = (serve_root or _default_serve_root()).resolve()
     session_dir = (root / session_id).resolve()
 
     # Security: ensure the file is inside the serve root.
@@ -135,7 +137,7 @@ def cleanup_stale_files(
     """
     import time
 
-    root = serve_root or DEFAULT_SERVE_ROOT
+    root = serve_root or _default_serve_root()
     if not root.exists():
         return 0
 

@@ -1471,6 +1471,26 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             return None
         return self._check_auth(request)
 
+    async def _handle_file_download(self, request):
+        """Serve a session-scoped file staged from an agent MEDIA response."""
+        assert web is not None
+        if auth_error := self._check_auth(request):
+            return auth_error
+
+        from tui_gateway.file_serve import resolve_file
+
+        file_path = resolve_file(
+            request.match_info.get("session_id", ""),
+            request.match_info.get("filename", ""),
+        )
+        if file_path is None:
+            return web.Response(status=404, text="File not found.")
+
+        response = web.FileResponse(path=file_path)
+        response.headers["Content-Disposition"] = f'inline; filename="{file_path.name}"'
+        response.headers["Cache-Control"] = "private, max-age=300"
+        return response
+
     def _forum_login_slots(self) -> asyncio.Semaphore:
         """At most this many password checks at once (made on first use, on the server's loop)."""
         slots = getattr(self, "_forum_login_semaphore", None)
@@ -1686,6 +1706,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             ("POST", "/api/jobs/{job_id}/run", self._handle_run_job),
             # Fork (harness): WebSocket JSON-RPC with full TUI-gateway parity for native clients.
             ("GET", "/v1/ws", self._handle_ws),
+            ("GET", "/v1/files/{session_id}/{filename}", self._handle_file_download),
             # Fork (harness): forum accounts sign in here, before they have a socket.
             ("POST", "/v1/forum/login", self._handle_forum_login)]
         routes.extend(_room_grants._http_routes(self))
@@ -4042,7 +4063,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             not be entered twice.
             """
 
-            __slots__ = ("_ws", "_loop", "_closed", "_send_lock", "forum_member")
+            __slots__ = ("_closed", "_loop", "_send_lock", "_ws", "forum_member")
 
             def __init__(self, ws_: "WebSocketResponse", loop_: asyncio.AbstractEventLoop) -> None:
                 self._ws = ws_
