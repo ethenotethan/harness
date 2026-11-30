@@ -246,5 +246,47 @@ def _(rid, params: dict) -> dict:
     return _ok(rid, result)
 
 
+@method("forum.thread.session")
+def _(rid, params: dict) -> dict:
+    """What the agent did to write one of its replies: the transcript of the
+    session behind that thread, read-only. It is the channel agent's session,
+    in the channel agent's profile, so anyone in the forum may read it; the
+    owner's own sessions are not reachable from here. Tool calls are shown by
+    name and a short preview, never with their output."""
+    from tui_gateway import forum_agent, forum_store
+
+    message = forum_store.get_message(params.get("message_id"))
+    if message is None or message["author"]["kind"] != "agent" or not message.get("session_id"):
+        return _err(rid, 4004, "that message has no agent session")
+    root_id = message.get("thread_id") or message["id"]
+    channel = forum_store.get_channel(message["channel_id"]) or {}
+    profile = forum_store.thread_profile(root_id) or channel.get("agent_profile") or forum_agent.PROFILE
+    if forum_agent.is_launch_profile(profile):
+        return _err(rid, 4403, "that session is not a forum agent's")
+    try:
+        with _profile_db({"profile": profile}) as db:
+            if db is None:
+                return _err(rid, 5008, "the agent's session store is unavailable")
+            _, history = db.get_resume_conversations(message["session_id"])
+        rows = _history_to_messages(history, profile_home=_profile_home(profile), image_urls=False)
+    except Exception:
+        # The reason stays in the log: an exception's text can name paths on this machine,
+        # and a member has no business with those.
+        logger.exception("forum.thread.session failed")
+        return _err(rid, 4004, "the session could not be read")
+    shown = []
+    for row in rows[-forum_store.MAX_PAGE:]:
+        if row.get("role") == "tool":
+            shown.append({"role": "tool", "name": str(row.get("name") or "tool"),
+                          "context": str(row.get("context") or "")[:200]})
+        elif row.get("role") in ("user", "assistant") and str(row.get("text") or "").strip():
+            text = str(row["text"])
+            shown.append({
+                "role": row["role"],
+                "text": text if len(text) <= forum_store.MAX_BODY_CHARS else text[: forum_store.MAX_BODY_CHARS - 1] + "…",
+                **({"timestamp": row["timestamp"]} if row.get("timestamp") else {})})
+    return _ok(rid, {"session_id": message["session_id"], "profile": profile, "messages": shown})
+
+
 def register(server) -> None:
     _registry.install(server)

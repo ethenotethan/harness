@@ -345,6 +345,14 @@ def thread_session(root_id: str, profile: str) -> Optional[str]:
     return row["session_key"] if row and row["profile"] == profile else None
 
 
+def thread_profile(root_id: str) -> Optional[str]:
+    """The profile the session behind a thread runs as, which is where its
+    transcript is stored."""
+    with _lock, _db() as conn:
+        row = conn.execute("SELECT profile FROM threads WHERE root_id = ?", (root_id,)).fetchone()
+    return row["profile"] if row else None
+
+
 def set_thread_session(root_id: str, channel_id: str, session_key: str, profile: str) -> None:
     with _lock, _db() as conn:
         conn.execute(

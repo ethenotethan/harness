@@ -75,6 +75,7 @@ Channel names are 1-32 characters of `a-z`, `0-9`, `-` and `_`.
 | `forum.channel.archive` | `channel_id` | `{ channel }` — owner or admin |
 | `forum.message.list` | `channel_id`, `before_seq?`, `limit?` (50, at most 200) | `{ messages, has_more }`, oldest first |
 | `forum.message.post` | `channel_id`, `body`, `thread_id?` | `{ message, reply? }` |
+| `forum.thread.session` | `message_id` (an agent reply) | `{ session_id, profile, messages }` — the transcript of the session behind that thread, read-only |
 
 Errors: `4002` invalid input, `4004` no such channel, message or member,
 `4403` not allowed for this caller.
@@ -112,6 +113,17 @@ the same thread, and starts a turn. When the turn ends,
   `failed` reply and is not queued.
 - A reply still `working` when the gateway restarts is marked `failed` on the
   next start.
+
+## Reading what the agent did
+
+`forum.thread.session` returns the transcript of the session behind a thread:
+`user` and `assistant` rows with their text, and `tool` rows with the tool's
+name and a short preview of the call, never its output. It is read from the
+profile the thread's session runs as, so it shows a forum agent's work and
+cannot reach the owner's own sessions; a thread bound to the gateway's own
+profile is refused with `4403`. Anyone in the forum may call it. A client that
+is not connected to that profile (every client, for a forum agent) uses this
+rather than `session.resume`.
 
 ## Whose agent answers
 

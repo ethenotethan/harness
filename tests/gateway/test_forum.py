@@ -729,6 +729,65 @@ def test_a_channels_agent_is_the_owners_choice_and_never_the_owners_own_agent(
     assert [created["profile"] for created in agent.created] == ["ops", "forum"]
 
 
+def test_anyone_in_the_forum_reads_what_the_agent_did_in_a_thread_and_nothing_else(
+        hermes_home, events, monkeypatch):
+    import contextlib
+
+    from tui_gateway import forum_agent, forum_members as members, server
+
+    agent = _Agent(monkeypatch)
+    ada, _ = members.invite("Ada")
+    posted = _call("forum.message.post", {"channel_id": _general()["id"], "body": "@portal what broke?"})["result"]
+    agent.wait()
+    asked = []
+
+    class _Store:
+        def get_resume_conversations(self, session_id):
+            asked.append(session_id)
+            history = [
+                {"role": "user", "content": "Grace: @portal what broke?", "timestamp": 10.0},
+                {"role": "assistant", "content": "", "tool_calls": [
+                    {"id": "t1", "function": {"name": "terminal", "arguments": '{"command": "git log -1"}'}}]},
+                {"role": "tool", "tool_call_id": "t1", "content": "SECRET OUTPUT " * 50},
+                {"role": "assistant", "content": "Deploy 41 failed on a migration."},
+            ]
+            return history, history
+
+    @contextlib.contextmanager
+    def profile_db(params):
+        asked.append(params["profile"])
+        yield _Store()
+
+    monkeypatch.setattr(server, "_profile_db", profile_db)
+    monkeypatch.setattr(server, "_profile_home", lambda profile: None)
+
+    seen = _call("forum.thread.session", {"message_id": posted["reply"]["id"]}, member=ada)["result"]
+    assert asked == ["forum", "stored0"] and seen["profile"] == "forum" and seen["session_id"] == "stored0"
+    assert [row["role"] for row in seen["messages"]] == ["user", "tool", "assistant"]
+    assert seen["messages"][1]["name"] == "terminal" and "SECRET OUTPUT" not in json.dumps(seen)
+    assert seen["messages"][2]["text"] == "Deploy 41 failed on a migration."
+
+    # A store that fails says so without repeating what failed: that text can name local paths.
+    class _Broken:
+        def get_resume_conversations(self, session_id):
+            raise OSError("/Users/owner/.hermes/profiles/forum/state.db is locked")
+
+    @contextlib.contextmanager
+    def broken_db(params):
+        yield _Broken()
+
+    monkeypatch.setattr(server, "_profile_db", broken_db)
+    failed = _call("forum.thread.session", {"message_id": posted["reply"]["id"]}, member=ada)["error"]
+    assert failed == {"code": 4004, "message": "the session could not be read"}
+    monkeypatch.setattr(server, "_profile_db", profile_db)
+
+    # Not a person's message, and not a thread bound to the owner's own agent.
+    assert _call("forum.thread.session", {"message_id": posted["message"]["id"]})["error"]["code"] == 4004
+    assert _call("forum.thread.session", {"message_id": "m-nope"})["error"]["code"] == 4004
+    monkeypatch.setattr(forum_agent, "is_launch_profile", lambda profile: True)
+    assert _call("forum.thread.session", {"message_id": posted["reply"]["id"]}, member=ada)["error"]["code"] == 4403
+
+
 # ── A member's socket ────────────────────────────────────────────────────
 
 
