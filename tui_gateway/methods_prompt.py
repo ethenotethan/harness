@@ -975,11 +975,21 @@ def _(rid, params: dict) -> dict:
     # A completed FAILED build must not wedge the session: rebuild, don't replay it.
     if not _restart_completed_failed_agent_build(sid, session, session.get("agent_ready")):
         _start_agent_build(sid, session)
-    run_thread = threading.Thread(
-        target=lambda: _run_after_agent_ready(
-            rid, sid, session, text, display_kind, display_metadata,
-            hosted_terminal_callback or forum_terminal_callback, turn_author, hosted_images, chat_mode),
-        daemon=True)
+    def _turn_thread():
+        try:
+            _run_after_agent_ready(
+                rid, sid, session, text, display_kind, display_metadata,
+                hosted_terminal_callback or forum_terminal_callback, turn_author, hosted_images, chat_mode)
+        finally:
+            # Fork (harness): a turn can end without a receipt (the agent never built, the turn
+            # was cancelled before it was ready, the thread raised). The forum has a reply
+            # waiting on this turn, so it is always told; a callback that already heard the
+            # turn's outcome ignores this one (tui_gateway/forum_agent.py).
+            if forum_terminal_callback is not None:
+                reason = session.get("agent_error") or "the agent did not start"
+                forum_terminal_callback({"status": "failed", "text": "", "error": str(reason), "fallback": True})
+
+    run_thread = threading.Thread(target=_turn_thread, daemon=True)
     # Handle lets session.interrupt tell a live turn from a stuck `running` flag.
     session["_run_thread"] = run_thread
     run_thread.start()

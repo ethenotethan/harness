@@ -329,6 +329,7 @@ class _Agent:
         self.created, self.resumed, self.prompts = [], [], []
         self.reply = lambda prompt: {"status": "settled", "text": "Deploy 41 failed on a migration."}
         self.hold = None  # set to a threading.Event to keep a turn running
+        self.then_fallback = False  # also send what the turn thread sends when it ends
         self.done = threading.Event()
         monkeypatch.setitem(server._methods, "session.create", self._create)
         monkeypatch.setitem(server._methods, "session.resume", self._resume)
@@ -359,6 +360,8 @@ class _Agent:
             if self.hold is not None:
                 self.hold.wait(5)
             callback(self.reply(params["text"]))
+            if self.then_fallback:
+                callback({"status": "failed", "text": "", "error": "the agent did not start", "fallback": True})
             self.done.set()
 
         # The real turn thread shares the gateway's home; here it is a per-test override.
@@ -463,6 +466,33 @@ def test_a_turn_that_does_not_produce_a_reply_says_why(hermes_home, events, monk
     agent.wait()
     settled = store.get_message(posted["reply"]["id"])
     assert settled["status"] == "failed" and expected in settled["body"]
+
+
+def test_a_turn_that_ends_without_reporting_still_settles_the_reply(hermes_home, events, monkeypatch):
+    """The agent never built, or the turn was cancelled before it was ready:
+    the turn thread ends and nothing calls the callback with an outcome."""
+    from tui_gateway import forum_agent, forum_store as store
+
+    agent = _Agent(monkeypatch)
+    agent.reply = lambda prompt: {"status": "failed", "text": "", "error": "no API key for this profile", "fallback": True}
+    posted = _call("forum.message.post", {"channel_id": _general()["id"], "body": "@portal hello"})["result"]
+    agent.wait()
+    settled = store.get_message(posted["reply"]["id"])
+    assert settled["status"] == "failed"
+    assert settled["body"] == "The agent could not answer: no API key for this profile."
+    assert forum_agent.claim(posted["message"]["id"]) is True
+
+
+def test_the_word_that_a_turns_thread_ended_does_not_overwrite_its_reply(hermes_home, events, monkeypatch):
+    from tui_gateway import forum_store as store
+
+    agent = _Agent(monkeypatch)
+    agent.then_fallback = True
+    posted = _call("forum.message.post", {"channel_id": _general()["id"], "body": "@portal hello"})["result"]
+    agent.wait()
+    settled = store.get_message(posted["reply"]["id"])
+    assert settled["body"] == "Deploy 41 failed on a migration." and "status" not in settled
+    assert len(_updated(events)) == 1
 
 
 def test_a_session_that_cannot_start_fails_the_reply_and_frees_the_thread(hermes_home, events, monkeypatch):
@@ -809,3 +839,33 @@ def test_what_a_new_session_is_shown_is_bounded_and_leaves_out_unfinished_replie
     assert len(shown[-1]["body"]) == store.CONTEXT_MESSAGE_CHARS and shown[-1]["body"].endswith("…")
     # Cutting what the agent is shown does not touch what is stored.
     assert len(store.list_messages(channel["id"], limit=4)[0]["body"]) == 2000
+
+
+def test_prompt_submit_tells_the_forum_when_the_turn_thread_ends_without_an_outcome(hermes_home, monkeypatch):
+    """The real handler: the turn body is replaced by one that returns without
+    reporting, as it does when the agent fails to build."""
+    from tui_gateway import server
+
+    monkeypatch.setattr(server, "_restart_completed_failed_agent_build", lambda *a, **k: True)
+    created = server._methods["session.create"]("t-1", {"close_on_disconnect": False})["result"]
+    session = server._sessions[created["session_id"]]
+    session["agent_error"] = "model credentials are missing"
+    heard, done = [], threading.Event()
+
+    def callback(result):
+        heard.append(result)
+        done.set()
+
+    monkeypatch.setattr(server, "_run_after_agent_ready", lambda *a, **k: None)
+    started = server._methods["prompt.submit"]("t-2", {
+        "session_id": created["session_id"], "text": "hello", "_forum_terminal_callback": callback})
+    assert started["result"]["status"] == "streaming"
+    assert done.wait(5)
+    assert heard == [{"status": "failed", "text": "", "error": "model credentials are missing", "fallback": True}]
+
+    # A client cannot set the callback: only a callable is accepted, and JSON carries none.
+    session["running"] = False
+    refused = server._methods["prompt.submit"]("t-3", {
+        "session_id": created["session_id"], "text": "hello", "_forum_terminal_callback": "x"})
+    assert refused["error"]["code"] == 4124
+    server._sessions.pop(created["session_id"], None)
