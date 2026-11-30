@@ -767,6 +767,20 @@ def test_anyone_in_the_forum_reads_what_the_agent_did_in_a_thread_and_nothing_el
     assert seen["messages"][1]["name"] == "terminal" and "SECRET OUTPUT" not in json.dumps(seen)
     assert seen["messages"][2]["text"] == "Deploy 41 failed on a migration."
 
+    # A store that fails says so without repeating what failed: that text can name local paths.
+    class _Broken:
+        def get_resume_conversations(self, session_id):
+            raise OSError("/Users/owner/.hermes/profiles/forum/state.db is locked")
+
+    @contextlib.contextmanager
+    def broken_db(params):
+        yield _Broken()
+
+    monkeypatch.setattr(server, "_profile_db", broken_db)
+    failed = _call("forum.thread.session", {"message_id": posted["reply"]["id"]}, member=ada)["error"]
+    assert failed == {"code": 4004, "message": "the session could not be read"}
+    monkeypatch.setattr(server, "_profile_db", profile_db)
+
     # Not a person's message, and not a thread bound to the owner's own agent.
     assert _call("forum.thread.session", {"message_id": posted["message"]["id"]})["error"]["code"] == 4004
     assert _call("forum.thread.session", {"message_id": "m-nope"})["error"]["code"] == 4004

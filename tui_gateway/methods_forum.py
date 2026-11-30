@@ -269,9 +269,11 @@ def _(rid, params: dict) -> dict:
                 return _err(rid, 5008, "the agent's session store is unavailable")
             _, history = db.get_resume_conversations(message["session_id"])
         rows = _history_to_messages(history, profile_home=_profile_home(profile), image_urls=False)
-    except Exception as exc:
+    except Exception:
+        # The reason stays in the log: an exception's text can name paths on this machine,
+        # and a member has no business with those.
         logger.exception("forum.thread.session failed")
-        return _err(rid, 4004, f"the session could not be read: {exc}")
+        return _err(rid, 4004, "the session could not be read")
     shown = []
     for row in rows[-forum_store.MAX_PAGE:]:
         if row.get("role") == "tool":
