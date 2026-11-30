@@ -1471,6 +1471,49 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             return None
         return self._check_auth(request)
 
+    def _forum_login_slots(self) -> asyncio.Semaphore:
+        """At most this many password checks at once (made on first use, on the server's loop)."""
+        slots = getattr(self, "_forum_login_semaphore", None)
+        if slots is None:
+            slots = self._forum_login_semaphore = asyncio.Semaphore(4)
+        return slots
+
+    async def _handle_forum_login(self, request: "web.Request") -> "web.Response":
+        """POST /v1/forum/login — Fork (harness): exchange a forum account's username and
+        password for the token its client connects to ``/v1/ws`` with. Unauthenticated by
+        nature; wrong attempts are counted per username and address, and a wrong username
+        is answered exactly like a wrong password."""
+        from tui_gateway import forum_members
+
+        def refused(status: int, code: str, message: str, **extra) -> "web.Response":
+            return web.json_response({"error": {"code": code, "message": message, **extra}}, status=status)
+
+        profile = _api_request_profile.get()
+        if profile and profile != "default":
+            return refused(404, "not_found", "forum accounts belong to this gateway's own profile")
+        try:
+            body = await request.json()
+        except Exception:
+            body = None
+        username = body.get("username") if isinstance(body, dict) else None
+        password = body.get("password") if isinstance(body, dict) else None
+        if not isinstance(username, str) or not isinstance(password, str):
+            return refused(400, "invalid_request", "username and password are required")
+        key = f"{username.strip().lower()[:64]}|{request.remote or ''}"
+        if (wait := forum_members.sign_in_blocked(key)) > 0:
+            return refused(429, "too_many_attempts", "too many wrong attempts; try again shortly",
+                           retry_after=int(wait) + 1)
+        # scrypt is deliberately slow: off the event loop, and only a few at a time, so a
+        # flood of sign-ins queues here instead of taking every worker thread from the gateway.
+        async with self._forum_login_slots():
+            result = await asyncio.to_thread(forum_members.login, username, password)
+        forum_members.note_sign_in(key, result is not None)
+        if result is None:
+            logger.warning("forum sign-in refused: %s", self._request_audit_log_suffix(request))
+            return refused(401, "sign_in_failed", "wrong username or password")
+        member, token = result
+        return web.json_response({"member": member, "token": token})
+
     def _forum_member_for(self, request: "web.Request") -> Optional[dict]:
         """Fork (harness): the forum member whose token this upgrade carries, if any. A member
         token is accepted where the owner's key is (``?api_key=`` or ``Authorization: Bearer``),
@@ -1642,7 +1685,9 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             ("POST", "/api/jobs/{job_id}/resume", self._handle_resume_job),
             ("POST", "/api/jobs/{job_id}/run", self._handle_run_job),
             # Fork (harness): WebSocket JSON-RPC with full TUI-gateway parity for native clients.
-            ("GET", "/v1/ws", self._handle_ws)]
+            ("GET", "/v1/ws", self._handle_ws),
+            # Fork (harness): forum accounts sign in here, before they have a socket.
+            ("POST", "/v1/forum/login", self._handle_forum_login)]
         routes.extend(_room_grants._http_routes(self))
         routes.extend(_api_runs._http_routes(self))
         if _CRON_AVAILABLE:

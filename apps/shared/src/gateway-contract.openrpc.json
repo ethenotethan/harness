@@ -1681,6 +1681,42 @@
       }
     },
     {
+      "name": "forum.logout",
+      "summary": "Sign this device out of its forum account.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ForumLogoutParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ForumLogoutResult"
+        }
+      }
+    },
+    {
+      "name": "forum.member.create",
+      "summary": "Add a person who signs in with a username and a password. Owner or admin only.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ForumMemberCreateParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ForumAccountResult"
+        }
+      }
+    },
+    {
       "name": "forum.member.invite",
       "summary": "Add a person and mint the token they connect with. Owner or admin only.",
       "params": [
@@ -1749,6 +1785,24 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/ForumMemberRevokedResult"
+        }
+      }
+    },
+    {
+      "name": "forum.member.set_password",
+      "summary": "Change your own password, or as owner or admin reset someone else's.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ForumMemberSetPasswordParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ForumAccountResult"
         }
       }
     },
@@ -21680,6 +21734,19 @@
         "title": "ForeignTurn",
         "type": "object"
       },
+      "ForumAccountResult": {
+        "additionalProperties": false,
+        "properties": {
+          "member": {
+            "$ref": "#/components/schemas/OpenModel"
+          }
+        },
+        "required": [
+          "member"
+        ],
+        "title": "ForumAccountResult",
+        "type": "object"
+      },
       "ForumAgentSetupParams": {
         "additionalProperties": false,
         "properties": {
@@ -21996,6 +22063,39 @@
         "title": "ForumChannelUpdateParams",
         "type": "object"
       },
+      "ForumLogoutParams": {
+        "additionalProperties": false,
+        "properties": {
+          "token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Token"
+          }
+        },
+        "title": "ForumLogoutParams",
+        "type": "object"
+      },
+      "ForumLogoutResult": {
+        "additionalProperties": false,
+        "properties": {
+          "signed_out": {
+            "title": "Signed Out",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "signed_out"
+        ],
+        "title": "ForumLogoutResult",
+        "type": "object"
+      },
       "ForumMemberChangedPayload": {
         "additionalProperties": false,
         "properties": {
@@ -22013,6 +22113,61 @@
           "change"
         ],
         "title": "ForumMemberChangedPayload",
+        "type": "object"
+      },
+      "ForumMemberCreateParams": {
+        "additionalProperties": false,
+        "properties": {
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Username"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Name"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Password"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Role"
+          }
+        },
+        "title": "ForumMemberCreateParams",
         "type": "object"
       },
       "ForumMemberInviteParams": {
@@ -22156,6 +22311,61 @@
           "revoked"
         ],
         "title": "ForumMemberRevokedResult",
+        "type": "object"
+      },
+      "ForumMemberSetPasswordParams": {
+        "additionalProperties": false,
+        "properties": {
+          "member_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Member Id"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Password"
+          },
+          "current_password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Current Password"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Token"
+          }
+        },
+        "title": "ForumMemberSetPasswordParams",
         "type": "object"
       },
       "ForumMessageListParams": {

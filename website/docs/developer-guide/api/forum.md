@@ -28,6 +28,31 @@ or on a named profile's URL.
 
 The caller is always the socket's identity. No method takes an author.
 
+### Accounts
+
+A person can instead be given an account: a username and a password
+(`forum.member.create`). They sign in over HTTP, before they have a socket:
+
+```
+POST /v1/forum/login   {"username": "ada", "password": "…"}
+→ 200 {"member": {…}, "token": "hfm_…"}     connect to /v1/ws with the token
+→ 401 {"error": {"code": "sign_in_failed"}}  wrong username or password, not said which
+→ 429 {"error": {"code": "too_many_attempts", "retry_after": 42}}
+```
+
+Each sign-in mints its own token, so an account can be signed in on up to ten
+devices; `forum.logout` ends one, and a password change ends all but the
+device that made it. Passwords are stored as salted scrypt hashes. Five wrong
+attempts for one username from one address refuse further tries for a minute;
+the count is kept in memory and a restart forgets it. The route carries a
+password, so serve the gateway over TLS (`wss://`, `https://`) wherever the
+network between a client and the gateway is not private.
+
+The person who runs the gateway connects once with `API_SERVER_KEY`, creates
+themselves an `admin` account, and signs in with it from then on; the key
+remains the way back in. Usernames are 2-32 characters of `a-z`, `0-9`, `.`,
+`-` and `_`; passwords are 8-200 characters.
+
 ```jsonc
 { "id": "u-3f9a1c07b2", "name": "Ada", "role": "member", "created_at": "2026-11-30T09:14:03+00:00" }
 ```
@@ -65,6 +90,9 @@ Channel names are 1-32 characters of `a-z`, `0-9`, `-` and `_`.
 | `forum.whoami` | | `{ me, agent: { id, name, mention } }` |
 | `forum.member.list` | | `{ members }`, owner first |
 | `forum.member.invite` | `name`, `role?` (`member`) | `{ member, token }` — owner or admin |
+| `forum.member.create` | `username`, `name`, `password`, `role?` (`member`) | `{ member }` — owner or admin |
+| `forum.member.set_password` | `password`, `current_password` and `token` for your own; `member_id` to reset another's | `{ member }` |
+| `forum.logout` | `token` (the caller's own) | `{ signed_out }` |
 | `forum.member.rename` | `member_id?` (the caller), `name` | `{ member }` — anyone their own |
 | `forum.member.revoke` | `member_id` | `{ revoked }` — owner or admin |
 | `forum.channel.list` | `include_archived?` | `{ channels }` by name |

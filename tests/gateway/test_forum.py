@@ -144,6 +144,189 @@ def test_a_member_is_held_to_the_forum_and_an_admin_is_not(hermes_home):
     assert not members.member_may_receive({"jsonrpc": "2.0", "id": "srv-1", "method": "approval.request", "params": {}})
 
 
+# ── Accounts ─────────────────────────────────────────────────────────────
+
+
+@pytest.fixture(autouse=True)
+def _no_carried_lockouts():
+    from tui_gateway import forum_members
+
+    forum_members._failures.clear()
+
+
+def test_an_account_signs_in_with_its_password_and_each_device_gets_its_own_token(hermes_home):
+    from tui_gateway import forum_members as members
+
+    ada = members.create_account(" Ada ", "Ada Lovelace", "correct horse", "member")
+    assert ada["username"] == "ada" and ada["role"] == "member"
+    stored = (hermes_home / "forum" / "members.json").read_text()
+    assert "correct horse" not in stored and "scrypt$" in stored
+
+    assert members.login("ada", "wrong horse") is None
+    assert members.login("nobody", "correct horse") is None
+    laptop = members.login("ADA", "correct horse")
+    phone = members.login("ada", "correct horse")
+    assert laptop[0] == phone[0] == ada and laptop[1] != phone[1]
+    assert members.authenticate(laptop[1]) == ada and members.authenticate(phone[1]) == ada
+    assert laptop[1] not in (hermes_home / "forum" / "members.json").read_text()
+
+    # Signing one device out leaves the other in; only its own token does it.
+    assert members.logout(ada["id"], laptop[1]) is True
+    assert members.authenticate(laptop[1]) is None and members.authenticate(phone[1]) == ada
+    assert members.logout("u-someone-else", phone[1]) is False
+
+
+def test_changing_a_password_signs_every_other_device_out(hermes_home):
+    from tui_gateway import forum_members as members
+
+    ada = members.create_account("ada", "Ada", "correct horse")
+    laptop, phone = members.login("ada", "correct horse")[1], members.login("ada", "correct horse")[1]
+
+    assert members.set_password(ada["id"], "battery staple", keep_token=laptop) == ada
+    assert members.authenticate(laptop) == ada and members.authenticate(phone) is None
+    assert members.login("ada", "correct horse") is None
+    assert members.login("ada", "battery staple")[0] == ada
+
+    members.revoke(ada["id"])
+    assert members.login("ada", "battery staple") is None and members.authenticate(laptop) is None
+
+
+@pytest.mark.parametrize("username, name, password, message", [
+    ("a", "Ada", "correct horse", "username must be"),
+    ("Ada Lovelace", "Ada", "correct horse", "username must be"),
+    ("ada", "Ada", "short", "at least 8"),
+    ("ada", "Ada", "x" * 201, "exceeds"),
+    ("ada", "", "correct horse", "name is required"),
+])
+def test_invalid_accounts_are_refused(hermes_home, username, name, password, message):
+    from tui_gateway import forum_members as members
+
+    with pytest.raises(ValueError, match=message):
+        members.create_account(username, name, password)
+
+
+def test_usernames_and_names_are_each_used_once(hermes_home):
+    from tui_gateway import forum_members as members
+
+    members.create_account("ada", "Ada", "correct horse")
+    with pytest.raises(ValueError, match="username"):
+        members.create_account("ADA", "Someone Else", "correct horse")
+    with pytest.raises(ValueError, match="name"):
+        members.create_account("ada2", "ada", "correct horse")
+
+
+def test_nobody_can_take_the_name_of_the_agent_the_owner_or_another_person(hermes_home, events):
+    """A message carries its author's name and nothing else a reader checks."""
+    from tui_gateway import forum_members as members
+
+    members.rename("owner", "Ethen")
+    ada = members.create_account("ada", "Ada", "correct horse")
+    bo, _ = members.invite("Bo")
+
+    for name in ("Portal", "portal", " PORTAL ", "System", "ethen", "Bo"):
+        assert _call("forum.member.rename", {"name": name}, member=ada)["error"]["code"] == 4002, name
+    for name in ("Portal", "System", "bo", "ADA", "Ethen"):
+        with pytest.raises(ValueError, match="already in use"):
+            members.create_account("eve", name, "correct horse")
+        with pytest.raises(ValueError, match="already in use"):
+            members.invite(name)
+    # The key's holder makes an admin account in the name they already go by.
+    assert members.create_account("ethen", "Ethen", "correct horse", "admin")["name"] == "Ethen"
+    with pytest.raises(ValueError, match="username"):
+        members.create_account("portal", "Someone", "correct horse")
+    assert _call("forum.member.rename", {"name": "ada"}, member=bo)["error"]["code"] == 4002
+
+    # Keeping your own name, or changing only its case, is not taking someone's.
+    assert _call("forum.member.rename", {"name": "ADA"}, member=ada)["result"]["member"]["name"] == "ADA"
+    assert members.rename("owner", "E.")["name"] == "E."
+    # A name is free again once its holder is gone.
+    members.revoke(bo["id"])
+    assert _call("forum.member.rename", {"name": "Bo"}, member=ada)["result"]["member"]["name"] == "Bo"
+
+
+def test_a_sign_in_that_loses_a_race_with_a_revoke_or_a_password_change_is_refused(hermes_home, monkeypatch):
+    from tui_gateway import forum_members as members
+
+    ada = members.create_account("ada", "Ada", "correct horse")
+    real = members._password_matches
+
+    def revoke_meanwhile(stored, password):
+        matched = real(stored, password)
+        members.revoke(ada["id"])
+        return matched
+
+    monkeypatch.setattr(members, "_password_matches", revoke_meanwhile)
+    assert members.login("ada", "correct horse") is None
+
+    bo = members.create_account("bo", "Bo", "correct horse")
+
+    def change_meanwhile(stored, password):
+        matched = real(stored, password)
+        monkeypatch.setattr(members, "_password_matches", real)
+        members.set_password(bo["id"], "battery staple")
+        return matched
+
+    monkeypatch.setattr(members, "_password_matches", change_meanwhile)
+    assert members.login("bo", "correct horse") is None
+    assert members.login("bo", "battery staple")[0] == bo
+
+
+def test_wrong_passwords_lock_a_username_out_for_a_while_and_a_right_one_clears_the_count(hermes_home, monkeypatch):
+    from tui_gateway import forum_members as members
+
+    key = "ada|10.0.0.9"
+    for _ in range(members.MAX_FAILURES - 1):
+        members.note_sign_in(key, False)
+        assert members.sign_in_blocked(key) == 0
+    members.note_sign_in(key, True)
+    assert members.sign_in_blocked(key) == 0
+
+    for _ in range(members.MAX_FAILURES):
+        members.note_sign_in(key, False)
+    assert 0 < members.sign_in_blocked(key) <= members.LOCKOUT_SECONDS
+    assert members.sign_in_blocked("ada|10.0.0.10") == 0, "another address is not locked out with it"
+
+    real = members.time.time
+    monkeypatch.setattr(members.time, "time", lambda: real() + members.LOCKOUT_SECONDS + 1)
+    assert members.sign_in_blocked(key) == 0
+
+
+def test_the_account_rpcs_keep_passwords_to_their_owner_and_the_managers(hermes_home, events):
+    from tui_gateway import forum_members as members
+
+    made = _call("forum.member.create", {
+        "username": "ethen", "name": "Ethen", "password": "correct horse", "role": "admin"})["result"]["member"]
+    assert made["role"] == "admin" and made["username"] == "ethen"
+    ada = _call("forum.member.create", {"username": "ada", "name": "Ada", "password": "correct horse"},
+                member=made)["result"]["member"]
+    token = members.login("ada", "correct horse")[1]
+
+    assert _call("forum.member.create", {"username": "eve", "name": "Eve", "password": "correct horse"},
+                 member=ada)["error"]["code"] == 4403
+    assert _call("forum.member.create", {"username": "ada", "name": "Other", "password": "correct horse"}
+                 )["error"]["code"] == 4002
+
+    # Your own password needs the current one, and keeps this device signed in.
+    change = {"password": "battery staple", "token": token}
+    assert _call("forum.member.set_password", change, member=ada)["error"]["code"] == 4403
+    assert _call("forum.member.set_password", {**change, "current_password": "nope"}, member=ada)["error"]["code"] == 4403
+    assert _call("forum.member.set_password", {**change, "password": "short", "current_password": "correct horse"},
+                 member=ada)["error"]["code"] == 4002
+    assert "result" in _call("forum.member.set_password", {**change, "current_password": "correct horse"}, member=ada)
+    assert members.authenticate(token) == ada
+
+    # A member cannot reset someone else; a manager can, and it signs them out.
+    assert _call("forum.member.set_password", {"member_id": made["id"], "password": "battery staple"},
+                 member=ada)["error"]["code"] == 4403
+    assert "result" in _call("forum.member.set_password", {"member_id": ada["id"], "password": "new password"})
+    assert members.authenticate(token) is None and members.login("ada", "new password")
+
+    again = members.login("ada", "new password")[1]
+    assert _call("forum.logout", {"token": again}, member=made)["result"] == {"signed_out": False}
+    assert _call("forum.logout", {"token": again}, member=ada)["result"] == {"signed_out": True}
+    assert members.authenticate(again) is None
+
+
 # ── Channels and messages ────────────────────────────────────────────────
 
 
@@ -798,7 +981,44 @@ def _app() -> web.Application:
     adapter = APIServerAdapter(PlatformConfig(enabled=True, extra={"key": OWNER_KEY}))
     app = web.Application()
     app.router.add_get("/v1/ws", adapter._handle_ws)
+    app.router.add_post("/v1/forum/login", adapter._handle_forum_login)
     return app
+
+
+@pytest.mark.asyncio
+async def test_signing_in_over_http_gives_a_token_that_opens_the_socket(hermes_home):
+    from tui_gateway import forum_members as members
+
+    ada = members.create_account("ada", "Ada", "correct horse")
+    async with TestClient(TestServer(_app())) as cli:
+        wrong = await cli.post("/v1/forum/login", json={"username": "ada", "password": "wrong horse"})
+        unknown = await cli.post("/v1/forum/login", json={"username": "nobody", "password": "correct horse"})
+        assert wrong.status == unknown.status == 401
+        assert await wrong.json() == await unknown.json(), "a wrong username reads the same as a wrong password"
+        assert (await cli.post("/v1/forum/login", json={"username": "ada"})).status == 400
+        assert (await cli.post("/v1/forum/login", data="not json")).status == 400
+
+        signed_in = await cli.post("/v1/forum/login", json={"username": "Ada", "password": "correct horse"})
+        body = await signed_in.json()
+        assert signed_in.status == 200 and body["member"] == ada
+        assert "password" not in json.dumps(body) and "sha256" not in json.dumps(body)
+
+        ws = await _open(cli, body["token"])
+        assert (await _rpc(ws, "forum.whoami"))["result"]["me"] == ada
+        assert (await _rpc(ws, "session.list"))["error"]["code"] == 4403
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_too_many_wrong_passwords_are_refused_even_with_the_right_one(hermes_home):
+    from tui_gateway import forum_members as members
+
+    members.create_account("ada", "Ada", "correct horse")
+    async with TestClient(TestServer(_app())) as cli:
+        for _ in range(members.MAX_FAILURES):
+            assert (await cli.post("/v1/forum/login", json={"username": "ada", "password": "wrong"})).status == 401
+        locked = await cli.post("/v1/forum/login", json={"username": "ada", "password": "correct horse"})
+        assert locked.status == 429 and (await locked.json())["error"]["retry_after"] > 0
 
 
 async def _recv(ws, timeout: float = 5.0) -> dict:

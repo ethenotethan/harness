@@ -56,6 +56,57 @@ def _(rid, params: dict) -> dict:
     return _ok(rid, {"member": member, "token": token})
 
 
+@method("forum.member.create")
+def _(rid, params: dict) -> dict:
+    """Add a person who signs in with a username and a password. The person
+    who runs the gateway makes their own ``admin`` account this way."""
+    from tui_gateway import forum_members
+
+    if not forum_members.is_manager(forum_members.caller(current_transport())):
+        return _err(rid, 4403, "only the owner or an admin can create accounts")
+    try:
+        member = forum_members.create_account(
+            params.get("username"), params.get("name"), params.get("password"), params.get("role") or "member")
+    except ValueError as exc:
+        return _err(rid, 4002, str(exc))
+    _broadcast_global_event("forum.member.changed", {"member_id": member["id"], "change": "invited"})
+    return _ok(rid, {"member": member})
+
+
+@method("forum.member.set_password")
+def _(rid, params: dict) -> dict:
+    """Change a password. Your own needs the current one and keeps this device
+    signed in (pass its ``token``); an owner or admin resets anyone's, which
+    signs that person out everywhere."""
+    from tui_gateway import forum_members
+
+    me = forum_members.caller(current_transport())
+    member_id = params.get("member_id") or me["id"]
+    own = member_id == me["id"]
+    if not own and not forum_members.is_manager(me):
+        return _err(rid, 4403, "only the owner or an admin can reset someone else's password")
+    if own and not forum_members.password_is(member_id, params.get("current_password")):
+        return _err(rid, 4403, "the current password is wrong")
+    try:
+        member = forum_members.set_password(
+            member_id, params.get("password"), keep_token=params.get("token") if own else None)
+    except ValueError as exc:
+        return _err(rid, 4002, str(exc))
+    if member is None:
+        return _err(rid, 4004, f"no account with a password: {member_id!r}")
+    return _ok(rid, {"member": member})
+
+
+@method("forum.logout")
+def _(rid, params: dict) -> dict:
+    """Sign this device out: the token it names stops working. Only the
+    caller's own token is accepted."""
+    from tui_gateway import forum_members
+
+    me = forum_members.caller(current_transport())
+    return _ok(rid, {"signed_out": forum_members.logout(me["id"], params.get("token"))})
+
+
 @method("forum.member.rename")
 def _(rid, params: dict) -> dict:
     """Change a display name: anyone their own, a manager anyone's."""
