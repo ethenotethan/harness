@@ -2409,6 +2409,95 @@ export interface CronChangesetsParams {
 export interface CronChangesetDiffParams {
   id?: string | null
 }
+export interface ForumWhoamiResult {
+  me: OpenModel
+  agent: OpenModel
+}
+export interface ForumMemberListResult {
+  members: OpenModel[]
+}
+export interface ForumMemberInviteParams {
+  name?: string | null
+  role?: string | null
+}
+export interface ForumMemberInviteResult {
+  member: OpenModel
+  token: string
+}
+export interface ForumMemberRenameParams {
+  member_id?: string | null
+  name?: string | null
+}
+export interface ForumMemberResult {
+  member: OpenModel
+}
+export interface ForumMemberRevokeParams {
+  member_id?: string | null
+}
+export interface ForumMemberRevokedResult {
+  revoked: string
+}
+export interface ForumChannelListParams {
+  include_archived?: boolean | null
+}
+export interface ForumChannelListResult {
+  channels: OpenModel[]
+}
+export interface ForumChannelCreateParams {
+  name?: string | null
+  topic?: string | null
+}
+export interface ForumChannelResult {
+  channel: OpenModel
+}
+export interface ForumChannelUpdateParams {
+  channel_id?: string | null
+  topic?: string | null
+  context?: string | null
+  agent_profile?: string | null
+}
+export interface ForumAgentStatusParams {
+  profile?: string | null
+}
+export interface ForumAgentStatusResult {
+  profile: string
+  ready: boolean
+  problem?: string | null
+}
+export interface ForumAgentSetupParams {
+  profile?: string | null
+  folders?: OpenModel[] | null
+}
+export interface ForumAgentSetupResult {
+  profile: string
+  created: boolean
+  folders: string[]
+  keys: string[]
+  removed: string[]
+  docker_available: boolean
+  problem?: string | null
+}
+export interface ForumChannelArchiveParams {
+  channel_id?: string | null
+}
+export interface ForumMessageListParams {
+  channel_id?: string | null
+  before_seq?: number | null
+  limit?: number | null
+}
+export interface ForumMessageListResult {
+  messages: OpenModel[]
+  has_more: boolean
+}
+export interface ForumMessagePostParams {
+  channel_id?: string | null
+  body?: string | null
+  thread_id?: string | null
+}
+export interface ForumMessagePostResult {
+  message: OpenModel
+  reply?: OpenModel | null
+}
 export interface I18nLanguagesResult {
   languages: LanguageOption[]
 }
@@ -6591,6 +6680,18 @@ export interface ArtifactCommentChangedPayload {
   change: string
   open: number
 }
+export interface ForumMemberChangedPayload {
+  member_id: string
+  change: string
+}
+export interface ForumChannelChangedPayload {
+  channel: OpenModel
+  change: string
+}
+export interface ForumMessagePayload {
+  channel_id: string
+  message: OpenModel
+}
 export interface LearningChangedPayload {
   entity: string
   id?: string | null
@@ -6777,6 +6878,32 @@ export interface RpcMethods {
   'files.list': { params: FilesListParams; result: FilesListResult }
   /** Read one UTF-8 text file from a browsable root. */
   'files.read': { params: FilesReadParams; result: OpenModel }
+  /** Make a profile a forum agent: a clone of the owner's, sandboxed to the given folders. */
+  'forum.agent.setup': { params: ForumAgentSetupParams; result: ForumAgentSetupResult }
+  /** Whether a profile may answer in the forum. */
+  'forum.agent.status': { params: ForumAgentStatusParams; result: ForumAgentStatusResult }
+  /** Hide a channel and close it to new messages. Owner or admin only. */
+  'forum.channel.archive': { params: ForumChannelArchiveParams; result: ForumChannelResult }
+  /** Open a channel. Anyone in the forum may. */
+  'forum.channel.create': { params: ForumChannelCreateParams; result: ForumChannelResult }
+  /** Channels by name, each with its newest message's seq. */
+  'forum.channel.list': { params: ForumChannelListParams; result: ForumChannelListResult }
+  /** Change a channel's topic or the context its agent sessions start with. */
+  'forum.channel.update': { params: ForumChannelUpdateParams; result: ForumChannelResult }
+  /** Add a person and mint the token they connect with. Owner or admin only. */
+  'forum.member.invite': { params: ForumMemberInviteParams; result: ForumMemberInviteResult }
+  /** The owner and every member who can still connect. */
+  'forum.member.list': { params: Params; result: ForumMemberListResult }
+  /** Change a display name: anyone their own, the owner or an admin anyone's. */
+  'forum.member.rename': { params: ForumMemberRenameParams; result: ForumMemberResult }
+  /** Stop a member's token working. Owner or admin only. */
+  'forum.member.revoke': { params: ForumMemberRevokeParams; result: ForumMemberRevokedResult }
+  /** A page of a channel's messages, oldest first. */
+  'forum.message.list': { params: ForumMessageListParams; result: ForumMessageListResult }
+  /** Post as the caller; a message that mentions the agent starts its reply. */
+  'forum.message.post': { params: ForumMessagePostParams; result: ForumMessagePostResult }
+  /** Who this connection is in the forum, and how the agent is mentioned. */
+  'forum.whoami': { params: Params; result: ForumWhoamiResult }
   /** Mark the one-time availability notice as shown on the free-tier identity. */
   'free_tier.ack_notice': { params: ProfileParams; result: FreeTierAckNoticeResult }
   /** Report a browser window outcome for the matching pending attempt; mint remains authoritative. */
@@ -7355,6 +7482,19 @@ export const RPC_METHODS = [
   'file.attach',
   'files.list',
   'files.read',
+  'forum.agent.setup',
+  'forum.agent.status',
+  'forum.channel.archive',
+  'forum.channel.create',
+  'forum.channel.list',
+  'forum.channel.update',
+  'forum.member.invite',
+  'forum.member.list',
+  'forum.member.rename',
+  'forum.member.revoke',
+  'forum.message.list',
+  'forum.message.post',
+  'forum.whoami',
   'free_tier.ack_notice',
   'free_tier.challenge_result',
   'free_tier.claim_nudge',
@@ -7829,6 +7969,14 @@ export interface BackendGatewayEventMap {
   'display.status': DisplayStatusPayload
   /** A session-level failure outside a turn (agent init, model switch, compression, resume). */
   error: ErrorPayload
+  /** A forum channel was created or archived. */
+  'forum.channel.changed': ForumChannelChangedPayload
+  /** A forum member was invited, renamed or revoked. */
+  'forum.member.changed': ForumMemberChangedPayload
+  /** A message was posted to a forum channel. */
+  'forum.message.posted': ForumMessagePayload
+  /** The agent's reply in a forum thread was written, or failed. */
+  'forum.message.updated': ForumMessagePayload
   /** The account service wants a browser challenge cleared before the free-tier token exchange (broadcast); the desktop loads ``url`` in a hidden window. */
   'free_tier.challenge': FreeTierChallengePayload
   /** First frame of a connection: the resolved skin, the change-event capability and the replay epoch. */
@@ -7977,6 +8125,10 @@ export const GATEWAY_EVENT_TYPES = [
   'display.lease',
   'display.status',
   'error',
+  'forum.channel.changed',
+  'forum.member.changed',
+  'forum.message.posted',
+  'forum.message.updated',
   'free_tier.challenge',
   'gateway.ready',
   'learning.changed',

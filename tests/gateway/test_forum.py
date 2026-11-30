@@ -1,0 +1,811 @@
+"""The forum: its members, its channels, the RPCs, the agent's replies to a
+mention, and what a member's socket is allowed to do."""
+
+import asyncio
+import contextvars
+import json
+import threading
+
+import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+
+from hermes_constants import reset_hermes_home_override, set_hermes_home_override
+
+OWNER_KEY = "owner-key-0123456789abcdef"
+
+
+@pytest.fixture
+def hermes_home(tmp_path):
+    home = tmp_path / ".hermes"
+    home.mkdir()
+    token = set_hermes_home_override(home)
+    try:
+        yield home
+    finally:
+        reset_hermes_home_override(token)
+
+
+@pytest.fixture
+def events(monkeypatch):
+    from tui_gateway import server
+
+    seen = []
+    monkeypatch.setattr(
+        server, "_broadcast_global_event", lambda name, payload=None, **kw: seen.append((name, payload)))
+    return seen
+
+
+class _Socket:
+    """A transport as the forum handlers see it: only who it belongs to."""
+
+    def __init__(self, member=None):
+        self.forum_member = member
+        self.frames = []
+
+    def write(self, obj):
+        self.frames.append(obj)
+        return True
+
+    def close(self):
+        pass
+
+
+def _call(method, params=None, *, member=None):
+    from tui_gateway import server
+
+    return server.dispatch(
+        {"jsonrpc": "2.0", "id": 7, "method": method, "params": params or {}}, _Socket(member))
+
+
+def _general():
+    from tui_gateway import forum_store
+
+    return forum_store.list_channels()[0]
+
+
+# ── Members ──────────────────────────────────────────────────────────────
+
+
+def test_an_invited_member_connects_with_a_token_that_is_never_stored(hermes_home):
+    from tui_gateway import forum_members as members
+
+    member, token = members.invite("  Ada   Lovelace ", "member")
+    assert member["name"] == "Ada Lovelace" and member["role"] == "member"
+    assert token.startswith("hfm_")
+    assert members.authenticate(token) == member
+    assert token not in (hermes_home / "forum" / "members.json").read_text()
+
+    assert members.authenticate(token + "x") is None
+    assert members.authenticate("") is None
+    assert members.authenticate(OWNER_KEY) is None
+
+
+def test_revoking_stops_the_token_and_keeps_the_person_out_of_the_list(hermes_home):
+    from tui_gateway import forum_members as members
+
+    member, token = members.invite("Ada")
+    assert members.revoke(member["id"]) is True
+    assert members.authenticate(token) is None
+    assert members.is_active(member["id"]) is False
+    assert [m["id"] for m in members.list_members()] == ["owner"]
+    assert members.revoke(member["id"]) is False
+
+    # The name is free again once its holder is gone.
+    assert members.invite("Ada")[0]["id"] != member["id"]
+
+
+@pytest.mark.parametrize("name, role, message", [
+    ("", "member", "name is required"),
+    ("x" * 41, "member", "exceeds"),
+    ("Ada", "root", "role must be"),
+    (None, "member", "must be a string"),
+])
+def test_invalid_invitations_are_refused(hermes_home, name, role, message):
+    from tui_gateway import forum_members as members
+
+    with pytest.raises(ValueError, match=message):
+        members.invite(name, role)
+
+
+def test_two_people_cannot_share_a_name(hermes_home):
+    from tui_gateway import forum_members as members
+
+    members.rename("owner", "Grace")
+    members.invite("Ada")
+    with pytest.raises(ValueError, match="already in use"):
+        members.invite("ada")
+    with pytest.raises(ValueError, match="already in use"):
+        members.invite("GRACE")
+
+
+def test_a_member_is_held_to_the_forum_and_an_admin_is_not(hermes_home):
+    from tui_gateway import forum_members as members
+
+    member, _ = members.invite("Ada")
+    admin, _ = members.invite("Grace", "admin")
+    assert members.is_restricted(member) is True
+    assert members.is_restricted(admin) is False
+    assert members.is_restricted(None) is False
+
+    assert members.member_may_call("forum.message.post")
+    assert members.member_may_call("gateway.capabilities")
+    for method in ("session.list", "files.read", "artifact.get", "forumx.post", None):
+        assert not members.member_may_call(method)
+
+    def event(kind):
+        return {"jsonrpc": "2.0", "method": "event", "params": {"type": kind, "payload": {}}}
+
+    assert members.member_may_receive(event("forum.message.posted"))
+    assert members.member_may_receive({"jsonrpc": "2.0", "id": 1, "result": {}})
+    assert not members.member_may_receive(event("artifact.changed"))
+    assert not members.member_may_receive(event("message.delta"))
+    # What the gateway asks of a client is not for a member to answer.
+    assert not members.member_may_receive({"jsonrpc": "2.0", "id": "srv-1", "method": "approval.request", "params": {}})
+
+
+# ── Channels and messages ────────────────────────────────────────────────
+
+
+def test_a_forum_starts_with_general_and_channels_are_named_like_slugs(hermes_home):
+    from tui_gateway import forum_store as store
+
+    assert [c["name"] for c in store.list_channels()] == ["general"]
+    created = store.create_channel("#Dev-Ops", "Deploys\nand alerts", created_by="owner")
+    assert created["name"] == "dev-ops" and created["topic"] == "Deploys and alerts"
+    assert [c["name"] for c in store.list_channels()] == ["dev-ops", "general"]
+
+    for bad in ("", "has space", "-lead", "x" * 33, None):
+        with pytest.raises(ValueError):
+            store.create_channel(bad, created_by="owner")
+    with pytest.raises(ValueError, match="already exists"):
+        store.create_channel("DEV-OPS", created_by="owner")
+
+
+def test_messages_page_backwards_and_replies_join_the_top_level_thread(hermes_home):
+    from tui_gateway import forum_store as store
+
+    channel = _general()
+    ada = {"id": "u-1", "name": "Ada"}
+    posted = [store.post_message(channel["id"], f"message {i}", author=ada) for i in range(5)]
+    assert [m["seq"] for m in posted] == sorted(m["seq"] for m in posted)
+
+    newest = store.list_messages(channel["id"], limit=2)
+    assert [m["body"] for m in newest] == ["message 3", "message 4"]
+    older = store.list_messages(channel["id"], before_seq=newest[0]["seq"], limit=2)
+    assert [m["body"] for m in older] == ["message 1", "message 2"]
+
+    reply = store.post_message(channel["id"], "a reply", author=ada, thread_id=posted[0]["id"])
+    nested = store.post_message(channel["id"], "a reply to the reply", author=ada, thread_id=reply["id"])
+    assert reply["thread_id"] == nested["thread_id"] == posted[0]["id"]
+
+    assert _general()["last_seq"] == nested["seq"] and _general()["message_count"] == 7
+
+
+def test_invalid_messages_are_refused(hermes_home):
+    from tui_gateway import forum_store as store
+
+    channel = _general()
+    other = store.create_channel("other", created_by="owner")
+    ada = {"id": "u-1", "name": "Ada"}
+    root = store.post_message(channel["id"], "hello", author=ada)
+
+    with pytest.raises(ValueError, match="required"):
+        store.post_message(channel["id"], "   ", author=ada)
+    with pytest.raises(ValueError, match="exceeds"):
+        store.post_message(channel["id"], "x" * 8001, author=ada)
+    with pytest.raises(ValueError, match="control characters"):
+        store.post_message(channel["id"], "bell\x07", author=ada)
+    with pytest.raises(LookupError):
+        store.post_message("c-nope", "hello", author=ada)
+    with pytest.raises(LookupError):
+        store.post_message(other["id"], "wrong channel", author=ada, thread_id=root["id"])
+
+
+def test_an_archived_channel_keeps_its_history_and_takes_no_more_messages(hermes_home):
+    from tui_gateway import forum_store as store
+
+    channel = store.create_channel("old", created_by="owner")
+    store.post_message(channel["id"], "kept", author={"id": "u-1", "name": "Ada"})
+    assert store.archive_channel(channel["id"])["archived_at"]
+    assert store.archive_channel(channel["id"]) is None
+
+    assert [c["name"] for c in store.list_channels()] == ["general"]
+    assert "old" in [c["name"] for c in store.list_channels(include_archived=True)]
+    assert [m["body"] for m in store.list_messages(channel["id"])] == ["kept"]
+    with pytest.raises(ValueError, match="archived"):
+        store.post_message(channel["id"], "late", author={"id": "u-1", "name": "Ada"})
+
+
+def test_a_reply_left_working_by_a_dead_process_is_marked_failed_on_the_next_start(hermes_home):
+    from tui_gateway import forum_agent, forum_store as store
+
+    channel = _general()
+    stuck = store.post_message(channel["id"], "", author=forum_agent.AGENT, kind="agent", status="working")
+    assert store.get_message(stuck["id"])["status"] == "working"
+
+    store._recovered.clear()  # what a new process starts with
+    settled = store.get_message(stuck["id"])
+    assert settled["status"] == "failed" and "restarted" in settled["body"]
+
+
+# ── RPCs ─────────────────────────────────────────────────────────────────
+
+
+def test_the_caller_is_whoever_the_socket_belongs_to(hermes_home, events):
+    from tui_gateway import forum_members as members
+
+    ada, _ = members.invite("Ada")
+    assert _call("forum.whoami")["result"]["me"]["role"] == "owner"
+    who = _call("forum.whoami", member=ada)["result"]
+    assert who["me"] == ada and who["agent"]["mention"] == "@portal"
+
+    channel = _general()
+    posted = _call("forum.message.post", {"channel_id": channel["id"], "body": "hi"}, member=ada)["result"]
+    assert posted["message"]["author"] == {"id": ada["id"], "name": "Ada", "kind": "user"}
+    assert posted.get("reply") is None
+    # A client cannot post as someone else: there is no author param to send.
+    forged = _call("forum.message.post", {"channel_id": channel["id"], "body": "hi", "author": "owner"}, member=ada)
+    assert forged["error"]["code"] == 4000
+
+    assert events == [("forum.message.posted", {"channel_id": channel["id"], "message": posted["message"]})]
+
+
+def test_only_the_owner_or_an_admin_manages_members_and_channels(hermes_home, events):
+    from tui_gateway import forum_members as members
+
+    ada, _ = members.invite("Ada")
+    grace, _ = members.invite("Grace", "admin")
+    channel = _call("forum.channel.create", {"name": "dev", "topic": "code"}, member=ada)["result"]["channel"]
+
+    assert _call("forum.member.invite", {"name": "Eve"}, member=ada)["error"]["code"] == 4403
+    assert _call("forum.member.revoke", {"member_id": grace["id"]}, member=ada)["error"]["code"] == 4403
+    assert _call("forum.channel.archive", {"channel_id": channel["id"]}, member=ada)["error"]["code"] == 4403
+    assert _call("forum.member.rename", {"member_id": grace["id"], "name": "G"}, member=ada)["error"]["code"] == 4403
+
+    assert _call("forum.member.rename", {"name": "Ada L."}, member=ada)["result"]["member"]["name"] == "Ada L."
+    invited = _call("forum.member.invite", {"name": "Eve"}, member=grace)["result"]
+    assert members.authenticate(invited["token"])["id"] == invited["member"]["id"]
+    assert _call("forum.channel.archive", {"channel_id": channel["id"]}, member=grace)["result"]["channel"]["archived_at"]
+    assert _call("forum.member.revoke", {"member_id": ada["id"]})["result"] == {"revoked": ada["id"]}
+
+    assert [name for name, _ in events] == [
+        "forum.channel.changed", "forum.member.changed", "forum.member.changed",
+        "forum.channel.changed", "forum.member.changed",
+    ]
+
+
+def test_the_rpcs_answer_not_found_and_invalid_input_with_their_codes(hermes_home, events):
+    channel = _general()
+    assert _call("forum.message.list", {"channel_id": "c-nope"})["error"]["code"] == 4004
+    assert _call("forum.message.post", {"channel_id": "c-nope", "body": "x"})["error"]["code"] == 4004
+    assert _call("forum.message.post", {"channel_id": channel["id"], "body": ""})["error"]["code"] == 4002
+    assert _call("forum.channel.create", {"name": "no spaces"})["error"]["code"] == 4002
+    assert _call("forum.member.invite", {"name": ""})["error"]["code"] == 4002
+    assert _call("forum.member.revoke", {"member_id": "u-nope"})["error"]["code"] == 4004
+    assert _call("forum.message.list", {"channel_id": channel["id"], "limit": 500})["result"]["messages"] == []
+    assert events == []
+
+
+def test_a_page_says_whether_older_messages_remain(hermes_home, events):
+    channel = _general()
+    for i in range(3):
+        _call("forum.message.post", {"channel_id": channel["id"], "body": f"m{i}"})
+    page = _call("forum.message.list", {"channel_id": channel["id"], "limit": 2})["result"]
+    assert [m["body"] for m in page["messages"]] == ["m1", "m2"] and page["has_more"] is True
+    rest = _call("forum.message.list", {
+        "channel_id": channel["id"], "limit": 2, "before_seq": page["messages"][0]["seq"]})["result"]
+    assert [m["body"] for m in rest["messages"]] == ["m0"] and rest["has_more"] is False
+
+
+def test_the_capability_is_advertised():
+    assert "forum.message" in _call("gateway.capabilities")["result"]["capability_names"]
+
+
+# ── The agent ────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("body, mentioned", [
+    ("@portal what broke?", True),
+    ("hey @Portal, look", True),
+    ("(@portal)", True),
+    ("mail me at ada@portal.dev", False),
+    ("ask @portalfan", False),
+    ("the portal is down", False),
+    ("@@portal", False),
+])
+def test_a_mention_is_the_handle_on_its_own(body, mentioned):
+    from tui_gateway import forum_agent
+
+    assert forum_agent.mentions_agent(body) is mentioned
+
+
+class _Agent:
+    """Stands in for the session handlers the forum calls in-process."""
+
+    def __init__(self, monkeypatch):
+        from tui_gateway import forum_agent, server
+
+        self.created, self.resumed, self.prompts = [], [], []
+        self.reply = lambda prompt: {"status": "settled", "text": "Deploy 41 failed on a migration."}
+        self.hold = None  # set to a threading.Event to keep a turn running
+        self.done = threading.Event()
+        monkeypatch.setitem(server._methods, "session.create", self._create)
+        monkeypatch.setitem(server._methods, "session.resume", self._resume)
+        monkeypatch.setitem(server._methods, "prompt.submit", self._submit)
+        monkeypatch.setattr(server, "_sessions", {})
+        monkeypatch.setattr(forum_agent, "_busy", set())
+        monkeypatch.setattr(forum_agent, "_runtime", {})
+        # The forum profile exists and is sandboxed, unless a test says otherwise.
+        monkeypatch.setattr(forum_agent, "agent_problem", lambda profile="forum": None)
+        self.server = server
+
+    def _create(self, rid, params):
+        sid = f"live{len(self.created)}"
+        self.created.append(params)
+        self.server._sessions[sid] = {"running": False}
+        return {"result": {"session_id": sid, "stored_session_id": f"stored{len(self.created) - 1}"}}
+
+    def _resume(self, rid, params):
+        self.resumed.append(params["session_id"])
+        self.server._sessions["resumed"] = {"running": False}
+        return {"result": {"session_id": "resumed"}}
+
+    def _submit(self, rid, params):
+        self.prompts.append((params["session_id"], params["text"]))
+        callback = params["_forum_terminal_callback"]
+
+        def finish():
+            if self.hold is not None:
+                self.hold.wait(5)
+            callback(self.reply(params["text"]))
+            self.done.set()
+
+        # The real turn thread shares the gateway's home; here it is a per-test override.
+        threading.Thread(target=contextvars.copy_context().run, args=(finish,), daemon=True).start()
+        return {"result": {"status": "streaming"}}
+
+    def wait(self):
+        assert self.done.wait(5), "the agent's turn never finished"
+        self.done.clear()
+
+
+def _updated(events):
+    return [payload["message"] for name, payload in events if name == "forum.message.updated"]
+
+
+def test_a_mention_is_answered_in_the_thread_by_a_session_named_for_the_channel(hermes_home, events, monkeypatch):
+    from tui_gateway import forum_members as members, forum_store as store
+
+    agent = _Agent(monkeypatch)
+    ada, _ = members.invite("Ada")
+    channel = _general()
+    _call("forum.message.post", {"channel_id": channel["id"], "body": "deploys look red"}, member=ada)
+
+    posted = _call("forum.message.post", {"channel_id": channel["id"], "body": "@portal what broke?"})["result"]
+    placeholder = posted["reply"]
+    assert placeholder["status"] == "working" and placeholder["thread_id"] == posted["message"]["id"]
+    assert placeholder["author"] == {"id": "portal", "name": "Portal", "kind": "agent"}
+    agent.wait()
+
+    # Never the owner's own agent: every forum session is the forum profile's.
+    assert agent.created == [{"profile": "forum", "title": "#general: what broke?", "close_on_disconnect": False}]
+    sid, prompt = agent.prompts[0]
+    assert sid == "live0"
+    assert "mentioned in #general" in prompt and "Ada: deploys look red" in prompt
+    assert prompt.endswith(f"{members.owner()['name']}: @portal what broke?")
+
+    settled = store.get_message(placeholder["id"])
+    assert settled["body"] == "Deploy 41 failed on a migration."
+    assert "status" not in settled and settled["session_id"] == "stored0"
+    assert _updated(events) == [settled]
+
+
+def test_later_mentions_in_a_thread_continue_its_session_with_only_what_is_new(hermes_home, events, monkeypatch):
+    from tui_gateway import forum_members as members
+
+    agent = _Agent(monkeypatch)
+    ada, _ = members.invite("Ada")
+    channel = _general()
+    root = _call("forum.message.post", {"channel_id": channel["id"], "body": "@portal what broke?"})["result"]["message"]
+    agent.wait()
+
+    thread = {"channel_id": channel["id"], "thread_id": root["id"]}
+    _call("forum.message.post", {**thread, "body": "it was the migration"}, member=ada)
+    _call("forum.message.post", {**thread, "body": "@portal can you roll it back?"}, member=ada)
+    agent.wait()
+
+    assert len(agent.created) == 1
+    assert agent.prompts[1] == ("live0", "Ada: it was the migration\nAda: @portal can you roll it back?")
+
+    # After a restart the live session is gone: the stored one is resumed.
+    agent.server._sessions.clear()
+    _call("forum.message.post", {**thread, "body": "@portal and now?"}, member=ada)
+    agent.wait()
+    assert agent.resumed == ["stored0"] and agent.prompts[2][0] == "resumed" and len(agent.created) == 1
+
+    # A mention under another top-level message is another session.
+    _call("forum.message.post", {"channel_id": channel["id"], "body": "@portal unrelated"})
+    agent.wait()
+    assert len(agent.created) == 2
+
+
+def test_a_mention_while_the_thread_is_being_answered_is_refused_not_queued(hermes_home, events, monkeypatch):
+    agent = _Agent(monkeypatch)
+    agent.hold = threading.Event()
+    channel = _general()
+    first = _call("forum.message.post", {"channel_id": channel["id"], "body": "@portal one"})["result"]
+    second = _call("forum.message.post", {
+        "channel_id": channel["id"], "thread_id": first["message"]["id"], "body": "@portal two"})["result"]
+
+    assert second["reply"]["status"] == "failed" and "still answering" in second["reply"]["body"]
+    agent.hold.set()
+    agent.wait()
+    assert len(agent.prompts) == 1
+
+    third = _call("forum.message.post", {
+        "channel_id": channel["id"], "thread_id": first["message"]["id"], "body": "@portal three"})["result"]
+    assert third["reply"]["status"] == "working"
+    agent.wait()
+
+
+@pytest.mark.parametrize("outcome, expected", [
+    ({"status": "failed", "text": "", "error": "provider returned 529"}, "provider returned 529"),
+    ({"status": "cancelled", "text": "partial"}, "stopped before a reply"),
+    ({"status": "settled", "text": "   "}, "without a reply"),
+])
+def test_a_turn_that_does_not_produce_a_reply_says_why(hermes_home, events, monkeypatch, outcome, expected):
+    from tui_gateway import forum_store as store
+
+    agent = _Agent(monkeypatch)
+    agent.reply = lambda prompt: outcome
+    posted = _call("forum.message.post", {"channel_id": _general()["id"], "body": "@portal go"})["result"]
+    agent.wait()
+    settled = store.get_message(posted["reply"]["id"])
+    assert settled["status"] == "failed" and expected in settled["body"]
+
+
+def test_a_session_that_cannot_start_fails_the_reply_and_frees_the_thread(hermes_home, events, monkeypatch):
+    from tui_gateway import forum_agent, forum_store as store, server
+
+    agent = _Agent(monkeypatch)
+    monkeypatch.setitem(server._methods, "session.create", lambda rid, params: {
+        "error": {"code": 5000, "message": "no model is configured"}})
+    posted = _call("forum.message.post", {"channel_id": _general()["id"], "body": "@portal go"})["result"]
+    for _ in range(200):
+        if store.get_message(posted["reply"]["id"]).get("status") == "failed":
+            break
+        threading.Event().wait(0.02)
+    settled = store.get_message(posted["reply"]["id"])
+    assert settled["status"] == "failed" and "no model is configured" in settled["body"]
+    assert forum_agent.claim(posted["message"]["id"]) is True
+    assert agent.prompts == []
+
+
+# ── Whose agent answers ──────────────────────────────────────────────────
+
+
+@pytest.fixture
+def forum_profile(tmp_path, monkeypatch):
+    """Where the forum profile would live; a test creates it to make it exist."""
+    from hermes_cli import profiles
+
+    from hermes_constants import get_hermes_home
+
+    root = tmp_path / "profiles"
+
+    def profile_dir(name):
+        return get_hermes_home() if name == "default" else root / name
+
+    def create(name, **kwargs):
+        # What a clone leaves behind: the owner's config and keys, none of their data.
+        (root / name).mkdir(parents=True)
+        (root / name / "config.yaml").write_text(
+            "model:\n  default: big-model\nterminal:\n  backend: local\n  docker_forward_env:\n    - GITHUB_TOKEN\n"
+            "mcp_servers:\n  bank:\n    command: bank-mcp\n")
+        (root / name / ".env").write_text("ANTHROPIC_API_KEY=sk-secret\nexport TERMINAL_BACKEND=local\n# note\nBANK_TOKEN=t\n")
+        return root / name
+
+    monkeypatch.setattr(profiles, "profile_exists", lambda name: profile_dir(name).is_dir())
+    monkeypatch.setattr(profiles, "get_profile_dir", profile_dir)
+    monkeypatch.setattr(profiles, "create_profile", create)
+    return root / "forum"
+
+
+def test_the_forum_agent_runs_only_as_its_own_sandboxed_profile(forum_profile):
+    from tui_gateway import forum_agent
+
+    assert "hermes profile create forum" in forum_agent.agent_problem()
+
+    forum_profile.mkdir(parents=True)
+    assert "not sandboxed" in forum_agent.agent_problem()  # no config at all is the local backend
+    (forum_profile / "config.yaml").write_text("terminal:\n  backend: local\n")
+    assert "not sandboxed" in forum_agent.agent_problem()
+
+    (forum_profile / "config.yaml").write_text("terminal:\n  backend: docker\n")
+    assert forum_agent.agent_problem() is None
+
+    # The profile's .env overrides its config.yaml, in either direction.
+    (forum_profile / ".env").write_text("TERMINAL_BACKEND=local\n")
+    assert "not sandboxed" in forum_agent.agent_problem()
+    (forum_profile / "config.yaml").write_text("terminal:\n  backend: local\n")
+    (forum_profile / ".env").write_text('export TERMINAL_BACKEND="docker"\n')
+    assert forum_agent.agent_problem() is None
+    (forum_profile / ".env").unlink()
+
+    # The owner can accept an unsandboxed agent, but only by saying exactly that.
+    (forum_profile / "config.yaml").write_text("terminal:\n  backend: local\nforum:\n  allow_unsandboxed_agent: yes please\n")
+    assert "not sandboxed" in forum_agent.agent_problem()
+    (forum_profile / "config.yaml").write_text("terminal:\n  backend: local\nforum:\n  allow_unsandboxed_agent: true\n")
+    assert forum_agent.agent_problem() is None
+
+    (forum_profile / "config.yaml").write_text("terminal: [unbalanced\n")
+    assert "could not be read" in forum_agent.agent_problem()
+
+
+def test_a_mention_is_refused_in_the_channel_until_the_forum_agent_is_safe_to_run(
+        hermes_home, events, monkeypatch, forum_profile):
+    from tui_gateway import forum_agent, forum_store as store
+
+    # The real check, against a profile that does not exist yet. No session
+    # handler is faked: none may be reached.
+    monkeypatch.setattr(forum_agent, "_busy", set())
+    posted = _call("forum.message.post", {"channel_id": _general()["id"], "body": "@portal read my files"})["result"]
+    for _ in range(200):
+        if store.get_message(posted["reply"]["id"]).get("status") == "failed":
+            break
+        threading.Event().wait(0.02)
+    settled = store.get_message(posted["reply"]["id"])
+    assert settled["status"] == "failed" and "never run as the owner's own agent" in settled["body"]
+    assert "session_id" not in settled
+    status = _call("forum.agent.status")["result"]
+    assert status["profile"] == "forum" and status["ready"] is False and "hermes profile create" in status["problem"]
+    forum_agent.release(posted["message"]["id"])
+
+
+def test_setting_up_the_forum_agent_clones_the_owners_and_sandboxes_it_to_the_shared_folders(
+        hermes_home, forum_profile, tmp_path):
+    import hermes_yaml as yaml
+    from tui_gateway import forum_agent, forum_members as members
+
+    ada, _ = members.invite("Ada")
+    repo, docs = tmp_path / "infra", tmp_path / "docs"
+    repo.mkdir()
+    docs.mkdir()
+    assert _call("forum.agent.setup", {"folders": [{"path": str(repo)}]}, member=ada)["error"]["code"] == 4403
+
+    result = _call("forum.agent.setup", {
+        "folders": [{"path": str(repo), "write": True}, {"path": str(docs)}]})["result"]
+    assert result["profile"] == "forum" and result["created"] is True
+    assert result["folders"] == [f"{repo.resolve()}:/workspace/infra", f"{docs.resolve()}:/workspace/docs:ro"]
+    # Names only, so the owner can see what the clone holds without it leaving the gateway.
+    assert result["keys"] == ["ANTHROPIC_API_KEY", "BANK_TOKEN"] and "sk-secret" not in json.dumps(result)
+    assert result["removed"] == ["mcp_servers"]
+    assert "problem" not in result and forum_agent.agent_problem() is None
+
+    config = yaml.safe_load((forum_profile / "config.yaml").read_text())
+    assert config["model"] == {"default": "big-model"}  # the same brain
+    assert config["terminal"]["backend"] == "docker"
+    assert config["terminal"]["docker_forward_env"] == [] and "mcp_servers" not in config
+    assert "TERMINAL_BACKEND" not in (forum_profile / ".env").read_text()
+    assert "ANTHROPIC_API_KEY=sk-secret" in (forum_profile / ".env").read_text()
+
+    # Running it again changes what is shared and does not clone twice.
+    again = _call("forum.agent.setup", {"folders": [{"path": str(docs)}]})["result"]
+    assert again["created"] is False and again["folders"] == [f"{docs.resolve()}:/workspace/docs:ro"]
+
+
+def test_a_folder_that_would_hand_over_the_owners_files_is_refused(hermes_home, forum_profile, tmp_path):
+    from pathlib import Path
+
+    file = tmp_path / "notes.txt"
+    file.write_text("x")
+    for bad in ("/", str(Path.home()), str(Path.home().parent), str(hermes_home), str(hermes_home / "artifacts"),
+                str(hermes_home.parent), "relative/path", str(tmp_path / "missing"), str(file), ""):
+        refused = _call("forum.agent.setup", {"folders": [{"path": bad}]})
+        assert refused["error"]["code"] == 4002, bad
+    assert not forum_profile.exists(), "a refused setup must not leave a half-made agent behind"
+    assert _call("forum.agent.setup", {"profile": "default", "folders": []})["error"]["code"] == 4002
+
+
+def test_a_channels_agent_is_the_owners_choice_and_never_the_owners_own_agent(
+        hermes_home, events, forum_profile, monkeypatch):
+    from tui_gateway import forum_members as members
+
+    ada, _ = members.invite("Ada")
+    channel = _general()
+    assert channel["agent_profile"] == "forum"
+    for profile in ("forum", "ops"):
+        _call("forum.agent.setup", {"profile": profile, "folders": []})
+
+    bind = {"channel_id": channel["id"], "agent_profile": "ops"}
+    assert _call("forum.channel.update", bind, member=ada)["error"]["code"] == 4403
+    assert _call("forum.channel.update", {**bind, "agent_profile": "default"})["error"]["code"] == 4002
+    assert _call("forum.channel.update", {**bind, "agent_profile": "nope"})["error"]["code"] == 4002
+    assert _call("forum.channel.update", bind)["result"]["channel"]["agent_profile"] == "ops"
+
+    # The thread's session follows the channel: rebinding starts it over as the new agent.
+    agent = _Agent(monkeypatch)
+    root = _call("forum.message.post", {"channel_id": channel["id"], "body": "@portal status?"}, member=ada)
+    agent.wait()
+    assert "result" in _call("forum.channel.update", {"channel_id": channel["id"], "agent_profile": "forum"})
+    _call("forum.message.post", {
+        "channel_id": channel["id"], "thread_id": root["result"]["message"]["id"], "body": "@portal again?"})
+    agent.wait()
+    assert [created["profile"] for created in agent.created] == ["ops", "forum"]
+
+
+# ── A member's socket ────────────────────────────────────────────────────
+
+
+def _app() -> web.Application:
+    from gateway.config import PlatformConfig
+    from gateway.platforms.api_server import APIServerAdapter
+
+    adapter = APIServerAdapter(PlatformConfig(enabled=True, extra={"key": OWNER_KEY}))
+    app = web.Application()
+    app.router.add_get("/v1/ws", adapter._handle_ws)
+    return app
+
+
+async def _recv(ws, timeout: float = 5.0) -> dict:
+    msg = await asyncio.wait_for(ws.receive(), timeout=timeout)
+    assert msg.type.name == "TEXT", msg
+    return json.loads(msg.data)
+
+
+async def _open(cli, key):
+    ws = await cli.ws_connect(f"/v1/ws?api_key={key}")
+    assert (await _recv(ws))["params"]["type"] == "gateway.ready"
+    return ws
+
+
+async def _rpc(ws, method, params=None, rid=1):
+    await ws.send_str(json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params or {}}))
+    while True:
+        frame = await _recv(ws)
+        if frame.get("id") == rid:
+            return frame
+
+
+@pytest.mark.asyncio
+async def test_a_member_token_opens_the_socket_and_reaches_only_the_forum(hermes_home):
+    from tui_gateway import forum_members as members
+
+    ada, token = members.invite("Ada")
+    async with TestClient(TestServer(_app())) as cli:
+        refused = await cli.get("/v1/ws?api_key=hfm_not-a-token")
+        assert refused.status == 401
+
+        ws = await _open(cli, token)
+        assert (await _rpc(ws, "forum.whoami"))["result"]["me"] == ada
+        assert "forum" in (await _rpc(ws, "gateway.capabilities"))["result"]["capability_names"]
+        for method in ("session.list", "artifact.list", "files.browse", "prompt.submit"):
+            refused = await _rpc(ws, method)
+            assert refused["error"] == {"code": 4403, "message": "this connection is limited to the forum"}
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_member_hears_the_forum_and_nothing_else_the_gateway_broadcasts(hermes_home):
+    from tui_gateway import forum_members as members, server
+
+    _, token = members.invite("Ada")
+    async with TestClient(TestServer(_app())) as cli:
+        member = await _open(cli, token)
+        owner = await _open(cli, OWNER_KEY)
+        channel = (await _rpc(owner, "forum.channel.list"))["result"]["channels"][0]
+
+        await asyncio.to_thread(server._broadcast_global_event, "architecture.changed", {
+            "service": "svc", "revision": "r1", "source": "local", "reason": "snapshot"})
+        await _rpc(owner, "forum.message.post", {"channel_id": channel["id"], "body": "hello all"})
+
+        frame = await _recv(member)
+        assert frame["params"]["type"] == "forum.message.posted"
+        assert frame["params"]["payload"]["message"]["body"] == "hello all"
+        await member.close()
+        await owner.close()
+
+
+@pytest.mark.asyncio
+async def test_an_admin_token_has_the_owners_reach_under_their_own_name(hermes_home):
+    from tui_gateway import forum_members as members
+
+    grace, token = members.invite("Grace", "admin")
+    async with TestClient(TestServer(_app())) as cli:
+        ws = await _open(cli, token)
+        assert (await _rpc(ws, "forum.whoami"))["result"]["me"] == grace
+        assert "error" not in await _rpc(ws, "artifact.list")
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_revoked_member_is_cut_off_on_the_socket_they_already_have(hermes_home):
+    from tui_gateway import forum_members as members
+
+    ada, token = members.invite("Ada")
+    async with TestClient(TestServer(_app())) as cli:
+        ws = await _open(cli, token)
+        assert "result" in await _rpc(ws, "forum.whoami")
+        members.revoke(ada["id"])
+        await ws.send_str(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "forum.whoami", "params": {}}))
+        closed = await asyncio.wait_for(ws.receive(), timeout=5)
+        assert closed.type.name in ("CLOSE", "CLOSING", "CLOSED")
+
+        again = await cli.get(f"/v1/ws?api_key={token}")
+        assert again.status == 401
+
+
+# ── A channel's context ──────────────────────────────────────────────────
+
+
+def test_anyone_in_the_forum_edits_a_channels_brief_and_omitted_fields_stay(hermes_home, events):
+    from tui_gateway import forum_members as members
+
+    ada, _ = members.invite("Ada")
+    channel = _general()
+    assert channel["context"] == ""
+
+    updated = _call("forum.channel.update", {
+        "channel_id": channel["id"], "context": "Deploys run from ~/infra.\nStaging first."}, member=ada)
+    assert updated["result"]["channel"]["context"] == "Deploys run from ~/infra.\nStaging first."
+    topic = _call("forum.channel.update", {"channel_id": channel["id"], "topic": "ops"})["result"]["channel"]
+    assert topic["topic"] == "ops" and topic["context"].startswith("Deploys run")
+    cleared = _call("forum.channel.update", {"channel_id": channel["id"], "context": ""})["result"]["channel"]
+    assert cleared["context"] == "" and cleared["topic"] == "ops"
+
+    assert _call("forum.channel.update", {"channel_id": "c-nope", "context": "x"})["error"]["code"] == 4004
+    assert _call("forum.channel.update", {"channel_id": channel["id"], "context": "x" * 6001})["error"]["code"] == 4002
+    assert [(name, payload["change"]) for name, payload in events] == [("forum.channel.changed", "updated")] * 3
+
+
+def test_a_new_session_starts_with_the_channels_brief_and_what_was_said_in_other_threads(
+        hermes_home, events, monkeypatch):
+    from tui_gateway import forum_members as members
+
+    agent = _Agent(monkeypatch)
+    ada, _ = members.invite("Ada")
+    channel = _general()
+    _call("forum.channel.update", {"channel_id": channel["id"], "context": "Deploys run from ~/infra."})
+
+    first = _call("forum.message.post", {"channel_id": channel["id"], "body": "@portal what broke?"}, member=ada)
+    agent.wait()
+    _call("forum.message.post", {
+        "channel_id": channel["id"], "thread_id": first["result"]["message"]["id"], "body": "thanks"}, member=ada)
+
+    # Another top-level mention is another session. The channel is all it knows.
+    _call("forum.message.post", {"channel_id": channel["id"], "body": "@portal so is it safe to redeploy?"})
+    agent.wait()
+
+    assert len(agent.created) == 2
+    sid, prompt = agent.prompts[1]
+    assert sid == "live1"
+    assert "want you to know about it:\nDeploys run from ~/infra." in prompt
+    assert ("Ada: @portal what broke?\n"
+            "  Portal: Deploy 41 failed on a migration.\n"
+            "  Ada: thanks") in prompt
+    assert prompt.endswith("@portal so is it safe to redeploy?")
+
+    # The first session was told the brief too, and had no conversation to be shown.
+    assert "Deploys run from ~/infra." in agent.prompts[0][1]
+    assert "recent conversation" not in agent.prompts[0][1]
+
+
+def test_what_a_new_session_is_shown_is_bounded_and_leaves_out_unfinished_replies(hermes_home):
+    from tui_gateway import forum_agent, forum_store as store
+
+    channel = _general()
+    ada = {"id": "u-1", "name": "Ada"}
+    for i in range(45):
+        store.post_message(channel["id"], f"note {i}", author=ada)
+    store.post_message(channel["id"], "x" * 2000, author=ada)
+    store.post_message(channel["id"], "", author=forum_agent.AGENT, kind="agent", status="working")
+    store.post_message(channel["id"], "it broke", author=forum_agent.AGENT, kind="agent", status="failed")
+    asked = store.post_message(channel["id"], "@portal summarise", author=ada)
+
+    shown = store.context_before(asked)
+    assert len(shown) == store.CONTEXT_MESSAGES
+    assert shown[0]["body"] == "note 6" and all(m["author"]["kind"] == "user" for m in shown)
+    assert len(shown[-1]["body"]) == store.CONTEXT_MESSAGE_CHARS and shown[-1]["body"].endswith("…")
+    # Cutting what the agent is shown does not touch what is stored.
+    assert len(store.list_messages(channel["id"], limit=4)[0]["body"]) == 2000

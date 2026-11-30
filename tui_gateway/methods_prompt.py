@@ -865,6 +865,12 @@ def _(rid, params: dict) -> dict:
         if internal_hosted_submit else _legacy_group_fence_error(rid, session, params))
     if err is not None:
         return err
+    # Fork (harness): a forum mention is answered by an ordinary session, and the forum needs
+    # the turn's final text. A callable cannot arrive over JSON, so only an in-process caller
+    # (tui_gateway/forum_agent.py) can set this.
+    forum_terminal_callback = params.get("_forum_terminal_callback")
+    if forum_terminal_callback is not None and not callable(forum_terminal_callback):
+        return _err(rid, 4124, "the forum reply callback is set by the gateway, never by a client")
     if (limit_message := _ensure_active_session_slot(sid, session)) is not None:
         # Refused HERE — before the busy queue, db row and agent build — so a refusal
         # leaves the session untouched.  The reason travels as machine-readable data.
@@ -971,8 +977,8 @@ def _(rid, params: dict) -> dict:
         _start_agent_build(sid, session)
     run_thread = threading.Thread(
         target=lambda: _run_after_agent_ready(
-            rid, sid, session, text, display_kind, display_metadata, hosted_terminal_callback, turn_author,
-            hosted_images, chat_mode),
+            rid, sid, session, text, display_kind, display_metadata,
+            hosted_terminal_callback or forum_terminal_callback, turn_author, hosted_images, chat_mode),
         daemon=True)
     # Handle lets session.interrupt tell a live turn from a stuck `running` flag.
     session["_run_thread"] = run_thread
