@@ -237,7 +237,9 @@ def:
           description: |
             Each artifact may carry one `category`, the folder clients group it under.
             `artifact.categorize` (and the tool's `categorize` action) files it as metadata:
-            no revision, `rev` and `updated_at` unchanged.
+            no revision, `rev` and `updated_at` unchanged. An `html` artifact links to
+            another with `<a href="artifact:<id>">`, which the client follows in place; the
+            tool's `set` reports `missing_links` for targets that do not exist.
           globs:
             - "tui_gateway/artifact_store.py"
             - "tools/artifact_tool.py"

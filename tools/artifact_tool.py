@@ -168,7 +168,15 @@ def _artifact_tool_impl(
             )
             _emit_changed(stored)
             summary = {k: v for k, v in stored.items() if k != "content"}
-            return {"success": True, "artifact": summary}
+            result = {"success": True, "artifact": summary}
+            # A link to an artifact that does not exist is a dead end for the
+            # reader. The write stands (the target may be written next), but
+            # the agent is told so it can create the target or fix the id.
+            if normalized_kind == "html":
+                missing = artifact_store.missing_links(id, stored.get("content", ""))
+                if missing:
+                    result["missing_links"] = missing
+            return result
 
         if action == "categorize":
             stored = artifact_store.set_category(id, category or "")
@@ -267,7 +275,15 @@ ARTIFACT_SCHEMA = {
         "HTML, not JSON) the client renders in a web view — use it for layouts "
         "the structured kinds can't express (custom dashboards, styled "
         "reports). It has no per-kind merge, so always write the COMPLETE "
-        "document; `get` first and edit the current content.\n\n"
+        "document; `get` first and edit the current content. To link one "
+        "html artifact to another, use an ordinary anchor whose href is "
+        "`artifact:` plus the target's id — <a href=\"artifact:q3-report\">Q3 "
+        "report</a> — and the client opens that artifact in place with a Back "
+        "control. Use it to split a large document into pages (an index that "
+        "links to each, each linking back). It must be a real <a href> the "
+        "user clicks; a script that sets `location` is ignored. `set` returns "
+        "`missing_links` listing any linked ids that do not exist yet: create "
+        "those artifacts or correct the ids.\n\n"
         "USER TRIAGE: dataset/map artifacts may declare an `actions` array "
         "(choice/toggle/delete controls the user taps in their client); the "
         "user's marks land in entry fields — read them, they are signal "
