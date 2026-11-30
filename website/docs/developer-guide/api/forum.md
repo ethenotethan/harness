@@ -1,0 +1,152 @@
+# `forum.*` — channels shared by the people on one gateway
+
+Several people connect to one gateway and chat in named channels. A message
+that mentions `@portal` is answered by an agent session, and the answer is
+posted back into the thread. Every change is pushed to every connected
+client.
+
+## Who is who
+
+A gateway has one owner, who connects with `API_SERVER_KEY`. The owner (or an
+admin) invites others with `forum.member.invite`, which returns a token. The
+invited person connects to `/v1/ws` with that token where the key goes
+(`?api_key=<token>` or `Authorization: Bearer <token>`). Only the token's
+SHA-256 is stored (`~/.hermes/forum/members.json`), so it cannot be shown
+again; revoke and re-invite to replace it.
+
+| Role | Connects with | May do |
+| --- | --- | --- |
+| `owner` | `API_SERVER_KEY` | Everything. Id `owner`. |
+| `admin` | their token | Everything the owner's key allows on this socket, under their own name. |
+| `member` | their token | `forum.*` and `gateway.capabilities`. Receives `forum.*` events only. |
+
+A member's socket answers any other method with `4403` and is never sent
+another feature's events, so it cannot read the owner's sessions, files or
+artifacts. A revoked token stops working on a socket that is already open:
+the next request closes it. Member tokens are not accepted on the HTTP routes
+or on a named profile's URL.
+
+The caller is always the socket's identity. No method takes an author.
+
+```jsonc
+{ "id": "u-3f9a1c07b2", "name": "Ada", "role": "member", "created_at": "2026-11-30T09:14:03+00:00" }
+```
+
+## Channel and message
+
+```jsonc
+{ "id": "c-9d2e4b61a0", "name": "general", "topic": "", "context": "", "agent_profile": "forum",
+  "created_by": "system",
+  "created_at": "…", "last_seq": 42, "message_count": 17 }      // archived_at once archived
+```
+
+```jsonc
+{
+  "id": "m-5b1e0c9a7d3f", "seq": 42, "channel_id": "c-9d2e4b61a0",
+  "author": { "id": "u-3f9a1c07b2", "name": "Ada", "kind": "user" },   // kind: user | agent
+  "body": "@portal what broke in the last deploy?",
+  "created_at": "…",
+  "thread_id": "m-…",        // present on a reply: the top-level message it answers
+  "status": "working",       // agent replies only: working, then absent, or failed
+  "session_id": "2026…",     // agent replies only: the stored session that wrote it
+  "updated_at": "…"
+}
+```
+
+`seq` orders every message and never repeats; a client that remembers the last
+`seq` it showed per channel knows what is unread from `last_seq`. Replies are
+flat: a reply to a reply joins the same thread. A forum always has `#general`.
+Channel names are 1-32 characters of `a-z`, `0-9`, `-` and `_`.
+
+## Methods
+
+| Method | Params | Result |
+| --- | --- | --- |
+| `forum.whoami` | | `{ me, agent: { id, name, mention } }` |
+| `forum.member.list` | | `{ members }`, owner first |
+| `forum.member.invite` | `name`, `role?` (`member`) | `{ member, token }` — owner or admin |
+| `forum.member.rename` | `member_id?` (the caller), `name` | `{ member }` — anyone their own |
+| `forum.member.revoke` | `member_id` | `{ revoked }` — owner or admin |
+| `forum.channel.list` | `include_archived?` | `{ channels }` by name |
+| `forum.channel.create` | `name`, `topic?` | `{ channel }` |
+| `forum.channel.update` | `channel_id`, `topic?`, `context?`, `agent_profile?` | `{ channel }` — omitted fields are unchanged; `agent_profile` is owner or admin only |
+| `forum.agent.status` | `profile?` (`forum`) | `{ profile, ready, problem? }` |
+| `forum.agent.setup` | `profile?` (`forum`), `folders: [{ path, write? }]` | `{ profile, created, folders, keys, removed, docker_available, problem? }` — owner or admin |
+| `forum.channel.archive` | `channel_id` | `{ channel }` — owner or admin |
+| `forum.message.list` | `channel_id`, `before_seq?`, `limit?` (50, at most 200) | `{ messages, has_more }`, oldest first |
+| `forum.message.post` | `channel_id`, `body`, `thread_id?` | `{ message, reply? }` |
+
+Errors: `4002` invalid input, `4004` no such channel, message or member,
+`4403` not allowed for this caller.
+
+## Events
+
+| Event | Payload |
+| --- | --- |
+| `forum.message.posted` | `{ channel_id, message }` |
+| `forum.message.updated` | `{ channel_id, message }` — the agent's reply was written, or failed |
+| `forum.channel.changed` | `{ channel, change }` — `created`, `updated` or `archived` |
+| `forum.member.changed` | `{ member_id, change }` — `invited`, `renamed` or `revoked` |
+
+## Mentioning the agent
+
+`forum.message.post` with a body that mentions `@portal` also posts the
+agent's reply as a placeholder (`status: "working"`, returned as `reply`) in
+the same thread, and starts a turn. When the turn ends,
+`forum.message.updated` carries the reply with its text, or with
+`status: "failed"` and the reason.
+
+- The turn runs in an ordinary session titled `#<channel>: <request>`. The
+  owner sees it in the session list and can open it; `session_id` on the reply
+  names it.
+- One session answers one thread. Later mentions under the same top-level
+  message continue it and are sent only what was said since its last reply.
+- The channel is the agent's memory across sessions. A session knows nothing
+  when it starts, so its first turn is given the channel's `context` (a brief
+  of up to 6000 characters that anyone in the forum edits with
+  `forum.channel.update`) and the channel's 40 newest messages across every
+  thread, earlier agent answers included, each cut to 800 characters. What a
+  future session must know for longer than that belongs in `context`. A
+  session already running is not sent a later change to it.
+- A mention while the thread's turn is still running is answered with a
+  `failed` reply and is not queued.
+- A reply still `working` when the gateway restarts is marked `failed` on the
+  next start.
+
+## Whose agent answers
+
+Never the owner's. A channel names the profile its agent runs as
+(`agent_profile`, `forum` unless the owner binds it to another), and that
+profile is what decides what the agent can reach: a profile has its own memory,
+sessions, artifacts and keys. The scope is the channel's and not the asker's,
+because the reply is read by everyone in the channel: whoever mentions the
+agent gets the same one.
+
+A profile does not confine the terminal. On the `local` backend the agent's
+shell is the gateway owner's account. So a mention is answered with a `failed`
+reply, and no session is started, until the channel's profile
+
+- exists,
+- is not the gateway's own (launch) profile, and
+- runs its terminal on a backend other than `local` (its `config.yaml`, or
+  `TERMINAL_BACKEND` in its `.env`), unless its `config.yaml` says
+  `forum.allow_unsandboxed_agent: true`.
+
+`forum.agent.setup` makes a profile meet all three. A missing profile is
+created as a clone of the gateway's own: its model settings, keys, persona and
+skills, and none of its memory, sessions or artifacts. Then its terminal is set
+to the `docker` backend with only the given `folders` mounted (under
+`/workspace/<name>`, read-only unless `write`), nothing forwarded from the
+host environment, and inherited `mcp_servers` removed. A folder is refused when
+it is, contains or lies inside the owner's home folder root or the gateway's
+data. The result lists the names of the keys the profile holds (`keys`, never
+values) and what was removed, so the owner can prune and add back what a forum
+agent should have. The profile's `config.yaml` is rewritten without its
+comments. `docker_available` says whether a `docker` command was found; without
+one the agent's shell tools will fail.
+
+What setup cannot judge is the keys themselves: a cloned key that reaches a
+private account is still a key the forum agent holds. Review `keys`.
+
+A turn that stops to ask for approval waits until the owner opens its session
+and answers.

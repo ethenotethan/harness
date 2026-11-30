@@ -939,6 +939,217 @@ event("artifact.comment.changed", ArtifactCommentChangedPayload,
       doc="A comment on an artifact was added, resolved, reopened or deleted.")
 
 
+# ── Forum: channels shared by the people on one gateway ─────────────────────
+
+
+class ForumWhoamiResult(Result):
+    me: OpenModel
+    agent: OpenModel
+
+
+method("forum.whoami", params=Params, result=ForumWhoamiResult,
+       doc="Who this connection is in the forum, and how the agent is mentioned.")
+
+
+class ForumMemberListResult(Result):
+    members: list[OpenModel]
+
+
+method("forum.member.list", params=Params, result=ForumMemberListResult,
+       doc="The owner and every member who can still connect.")
+
+
+class ForumMemberInviteParams(Params):
+    name: str | None = None
+    # member (forum only) | admin (everything the owner's key allows)
+    role: str | None = None
+
+
+class ForumMemberInviteResult(Result):
+    member: OpenModel
+    # Shown once: only its digest is stored.
+    token: str
+
+
+method("forum.member.invite", params=ForumMemberInviteParams, result=ForumMemberInviteResult,
+       doc="Add a person and mint the token they connect with. Owner or admin only.")
+
+
+class ForumMemberRenameParams(Params):
+    # Omitted = the caller.
+    member_id: str | None = None
+    name: str | None = None
+
+
+class ForumMemberResult(Result):
+    member: OpenModel
+
+
+method("forum.member.rename", params=ForumMemberRenameParams, result=ForumMemberResult,
+       doc="Change a display name: anyone their own, the owner or an admin anyone's.")
+
+
+class ForumMemberRevokeParams(Params):
+    member_id: str | None = None
+
+
+class ForumMemberRevokedResult(Result):
+    revoked: str
+
+
+method("forum.member.revoke", params=ForumMemberRevokeParams, result=ForumMemberRevokedResult,
+       doc="Stop a member's token working. Owner or admin only.")
+
+
+class ForumChannelListParams(Params):
+    include_archived: bool | None = None
+
+
+class ForumChannelListResult(Result):
+    channels: list[OpenModel]
+
+
+method("forum.channel.list", params=ForumChannelListParams, result=ForumChannelListResult,
+       doc="Channels by name, each with its newest message's seq.")
+
+
+class ForumChannelCreateParams(Params):
+    name: str | None = None
+    topic: str | None = None
+
+
+class ForumChannelResult(Result):
+    channel: OpenModel
+
+
+method("forum.channel.create", params=ForumChannelCreateParams, result=ForumChannelResult,
+       doc="Open a channel. Anyone in the forum may.")
+
+
+class ForumChannelUpdateParams(Params):
+    channel_id: str | None = None
+    # Omitted = unchanged; "" clears.
+    topic: str | None = None
+    # The brief every session the agent starts in this channel is given.
+    context: str | None = None
+    # The profile this channel's agent runs as. Owner or admin only.
+    agent_profile: str | None = None
+
+
+method("forum.channel.update", params=ForumChannelUpdateParams, result=ForumChannelResult,
+       doc="Change a channel's topic or the context its agent sessions start with.")
+
+
+class ForumAgentStatusParams(Params):
+    # Omitted = "forum".
+    profile: str | None = None
+
+
+class ForumAgentStatusResult(Result):
+    profile: str
+    ready: bool
+    # Why a mention would be refused, in words for the owner.
+    problem: str | None = None
+
+
+method("forum.agent.status", params=ForumAgentStatusParams, result=ForumAgentStatusResult,
+       doc="Whether a profile may answer in the forum.")
+
+
+class ForumAgentSetupParams(Params):
+    profile: str | None = None
+    # [{path, write?}]: host folders the agent's sandbox mounts, read-only unless write.
+    folders: list[OpenModel] | None = None
+
+
+class ForumAgentSetupResult(Result):
+    profile: str
+    created: bool
+    folders: list[str]
+    # Names of the keys the profile holds, never their values.
+    keys: list[str]
+    removed: list[str]
+    docker_available: bool
+    problem: str | None = None
+
+
+method("forum.agent.setup", params=ForumAgentSetupParams, result=ForumAgentSetupResult,
+       doc="Make a profile a forum agent: a clone of the owner's, sandboxed to the given folders.")
+
+
+class ForumChannelArchiveParams(Params):
+    channel_id: str | None = None
+
+
+method("forum.channel.archive", params=ForumChannelArchiveParams, result=ForumChannelResult,
+       doc="Hide a channel and close it to new messages. Owner or admin only.")
+
+
+class ForumMessageListParams(Params):
+    channel_id: str | None = None
+    # Page back from this message; omitted = the newest.
+    before_seq: int | None = None
+    # At most 200; more is cut to that.
+    limit: int | None = None
+
+
+class ForumMessageListResult(Result):
+    messages: list[OpenModel]
+    has_more: bool
+
+
+method("forum.message.list", params=ForumMessageListParams, result=ForumMessageListResult,
+       doc="A page of a channel's messages, oldest first.")
+
+
+class ForumMessagePostParams(Params):
+    channel_id: str | None = None
+    body: str | None = None
+    # The top-level message this replies to.
+    thread_id: str | None = None
+
+
+class ForumMessagePostResult(Result):
+    message: OpenModel
+    # The agent's placeholder, when the message mentioned it.
+    reply: OpenModel | None = None
+
+
+method("forum.message.post", params=ForumMessagePostParams, result=ForumMessagePostResult,
+       doc="Post as the caller; a message that mentions the agent starts its reply.")
+
+
+class ForumMemberChangedPayload(Payload):
+    member_id: str
+    # invited | renamed | revoked
+    change: str
+
+
+event("forum.member.changed", ForumMemberChangedPayload,
+      doc="A forum member was invited, renamed or revoked.")
+
+
+class ForumChannelChangedPayload(Payload):
+    channel: OpenModel
+    # created | updated | archived
+    change: str
+
+
+event("forum.channel.changed", ForumChannelChangedPayload,
+      doc="A forum channel was created or archived.")
+
+
+class ForumMessagePayload(Payload):
+    channel_id: str
+    message: OpenModel
+
+
+event("forum.message.posted", ForumMessagePayload,
+      doc="A message was posted to a forum channel.")
+event("forum.message.updated", ForumMessagePayload,
+      doc="The agent's reply in a forum thread was written, or failed.")
+
+
 class LearningChangedPayload(Payload):
     entity: str
     id: str | None = None

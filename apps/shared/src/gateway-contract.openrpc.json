@@ -1573,6 +1573,240 @@
       }
     },
     {
+      "name": "forum.agent.setup",
+      "summary": "Make a profile a forum agent: a clone of the owner's, sandboxed to the given folders.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ForumAgentSetupParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ForumAgentSetupResult"
+        }
+      }
+    },
+    {
+      "name": "forum.agent.status",
+      "summary": "Whether a profile may answer in the forum.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ForumAgentStatusParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ForumAgentStatusResult"
+        }
+      }
+    },
+    {
+      "name": "forum.channel.archive",
+      "summary": "Hide a channel and close it to new messages. Owner or admin only.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ForumChannelArchiveParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ForumChannelResult"
+        }
+      }
+    },
+    {
+      "name": "forum.channel.create",
+      "summary": "Open a channel. Anyone in the forum may.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ForumChannelCreateParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ForumChannelResult"
+        }
+      }
+    },
+    {
+      "name": "forum.channel.list",
+      "summary": "Channels by name, each with its newest message's seq.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ForumChannelListParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ForumChannelListResult"
+        }
+      }
+    },
+    {
+      "name": "forum.channel.update",
+      "summary": "Change a channel's topic or the context its agent sessions start with.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ForumChannelUpdateParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ForumChannelResult"
+        }
+      }
+    },
+    {
+      "name": "forum.member.invite",
+      "summary": "Add a person and mint the token they connect with. Owner or admin only.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ForumMemberInviteParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ForumMemberInviteResult"
+        }
+      }
+    },
+    {
+      "name": "forum.member.list",
+      "summary": "The owner and every member who can still connect.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/Params"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ForumMemberListResult"
+        }
+      }
+    },
+    {
+      "name": "forum.member.rename",
+      "summary": "Change a display name: anyone their own, the owner or an admin anyone's.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ForumMemberRenameParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ForumMemberResult"
+        }
+      }
+    },
+    {
+      "name": "forum.member.revoke",
+      "summary": "Stop a member's token working. Owner or admin only.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ForumMemberRevokeParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ForumMemberRevokedResult"
+        }
+      }
+    },
+    {
+      "name": "forum.message.list",
+      "summary": "A page of a channel's messages, oldest first.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ForumMessageListParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ForumMessageListResult"
+        }
+      }
+    },
+    {
+      "name": "forum.message.post",
+      "summary": "Post as the caller; a message that mentions the agent starts its reply.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ForumMessagePostParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ForumMessagePostResult"
+        }
+      }
+    },
+    {
+      "name": "forum.whoami",
+      "summary": "Who this connection is in the forum, and how the agent is mentioned.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/Params"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ForumWhoamiResult"
+        }
+      }
+    },
+    {
       "name": "free_tier.ack_notice",
       "summary": "Mark the one-time availability notice as shown on the free-tier identity.",
       "params": [
@@ -21426,6 +21660,651 @@
           "content"
         ],
         "title": "ForeignTurn",
+        "type": "object"
+      },
+      "ForumAgentSetupParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "folders": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/OpenModel"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Folders"
+          }
+        },
+        "title": "ForumAgentSetupParams",
+        "type": "object"
+      },
+      "ForumAgentSetupResult": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "title": "Profile",
+            "type": "string"
+          },
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "folders": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Folders",
+            "type": "array"
+          },
+          "keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Keys",
+            "type": "array"
+          },
+          "removed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Removed",
+            "type": "array"
+          },
+          "docker_available": {
+            "title": "Docker Available",
+            "type": "boolean"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Problem"
+          }
+        },
+        "required": [
+          "profile",
+          "created",
+          "folders",
+          "keys",
+          "removed",
+          "docker_available"
+        ],
+        "title": "ForumAgentSetupResult",
+        "type": "object"
+      },
+      "ForumAgentStatusParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          }
+        },
+        "title": "ForumAgentStatusParams",
+        "type": "object"
+      },
+      "ForumAgentStatusResult": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "title": "Profile",
+            "type": "string"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Problem"
+          }
+        },
+        "required": [
+          "profile",
+          "ready"
+        ],
+        "title": "ForumAgentStatusResult",
+        "type": "object"
+      },
+      "ForumChannelArchiveParams": {
+        "additionalProperties": false,
+        "properties": {
+          "channel_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Channel Id"
+          }
+        },
+        "title": "ForumChannelArchiveParams",
+        "type": "object"
+      },
+      "ForumChannelChangedPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/OpenModel"
+          },
+          "change": {
+            "title": "Change",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "change"
+        ],
+        "title": "ForumChannelChangedPayload",
+        "type": "object"
+      },
+      "ForumChannelCreateParams": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Name"
+          },
+          "topic": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Topic"
+          }
+        },
+        "title": "ForumChannelCreateParams",
+        "type": "object"
+      },
+      "ForumChannelListParams": {
+        "additionalProperties": false,
+        "properties": {
+          "include_archived": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Include Archived"
+          }
+        },
+        "title": "ForumChannelListParams",
+        "type": "object"
+      },
+      "ForumChannelListResult": {
+        "additionalProperties": false,
+        "properties": {
+          "channels": {
+            "items": {
+              "$ref": "#/components/schemas/OpenModel"
+            },
+            "title": "Channels",
+            "type": "array"
+          }
+        },
+        "required": [
+          "channels"
+        ],
+        "title": "ForumChannelListResult",
+        "type": "object"
+      },
+      "ForumChannelResult": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/OpenModel"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "title": "ForumChannelResult",
+        "type": "object"
+      },
+      "ForumChannelUpdateParams": {
+        "additionalProperties": false,
+        "properties": {
+          "channel_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Channel Id"
+          },
+          "topic": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Topic"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Context"
+          },
+          "agent_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Agent Profile"
+          }
+        },
+        "title": "ForumChannelUpdateParams",
+        "type": "object"
+      },
+      "ForumMemberChangedPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "member_id": {
+            "title": "Member Id",
+            "type": "string"
+          },
+          "change": {
+            "title": "Change",
+            "type": "string"
+          }
+        },
+        "required": [
+          "member_id",
+          "change"
+        ],
+        "title": "ForumMemberChangedPayload",
+        "type": "object"
+      },
+      "ForumMemberInviteParams": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Name"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Role"
+          }
+        },
+        "title": "ForumMemberInviteParams",
+        "type": "object"
+      },
+      "ForumMemberInviteResult": {
+        "additionalProperties": false,
+        "properties": {
+          "member": {
+            "$ref": "#/components/schemas/OpenModel"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "member",
+          "token"
+        ],
+        "title": "ForumMemberInviteResult",
+        "type": "object"
+      },
+      "ForumMemberListResult": {
+        "additionalProperties": false,
+        "properties": {
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/OpenModel"
+            },
+            "title": "Members",
+            "type": "array"
+          }
+        },
+        "required": [
+          "members"
+        ],
+        "title": "ForumMemberListResult",
+        "type": "object"
+      },
+      "ForumMemberRenameParams": {
+        "additionalProperties": false,
+        "properties": {
+          "member_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Member Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Name"
+          }
+        },
+        "title": "ForumMemberRenameParams",
+        "type": "object"
+      },
+      "ForumMemberResult": {
+        "additionalProperties": false,
+        "properties": {
+          "member": {
+            "$ref": "#/components/schemas/OpenModel"
+          }
+        },
+        "required": [
+          "member"
+        ],
+        "title": "ForumMemberResult",
+        "type": "object"
+      },
+      "ForumMemberRevokeParams": {
+        "additionalProperties": false,
+        "properties": {
+          "member_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Member Id"
+          }
+        },
+        "title": "ForumMemberRevokeParams",
+        "type": "object"
+      },
+      "ForumMemberRevokedResult": {
+        "additionalProperties": false,
+        "properties": {
+          "revoked": {
+            "title": "Revoked",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revoked"
+        ],
+        "title": "ForumMemberRevokedResult",
+        "type": "object"
+      },
+      "ForumMessageListParams": {
+        "additionalProperties": false,
+        "properties": {
+          "channel_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Channel Id"
+          },
+          "before_seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Before Seq"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Limit"
+          }
+        },
+        "title": "ForumMessageListParams",
+        "type": "object"
+      },
+      "ForumMessageListResult": {
+        "additionalProperties": false,
+        "properties": {
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/OpenModel"
+            },
+            "title": "Messages",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "messages",
+          "has_more"
+        ],
+        "title": "ForumMessageListResult",
+        "type": "object"
+      },
+      "ForumMessagePayload": {
+        "additionalProperties": false,
+        "properties": {
+          "channel_id": {
+            "title": "Channel Id",
+            "type": "string"
+          },
+          "message": {
+            "$ref": "#/components/schemas/OpenModel"
+          }
+        },
+        "required": [
+          "channel_id",
+          "message"
+        ],
+        "title": "ForumMessagePayload",
+        "type": "object"
+      },
+      "ForumMessagePostParams": {
+        "additionalProperties": false,
+        "properties": {
+          "channel_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Channel Id"
+          },
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Body"
+          },
+          "thread_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Thread Id"
+          }
+        },
+        "title": "ForumMessagePostParams",
+        "type": "object"
+      },
+      "ForumMessagePostResult": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "$ref": "#/components/schemas/OpenModel"
+          },
+          "reply": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OpenModel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "title": "ForumMessagePostResult",
+        "type": "object"
+      },
+      "ForumWhoamiResult": {
+        "additionalProperties": false,
+        "properties": {
+          "me": {
+            "$ref": "#/components/schemas/OpenModel"
+          },
+          "agent": {
+            "$ref": "#/components/schemas/OpenModel"
+          }
+        },
+        "required": [
+          "me",
+          "agent"
+        ],
+        "title": "ForumWhoamiResult",
         "type": "object"
       },
       "FreeTierAckNoticeResult": {
@@ -54818,6 +55697,54 @@
           "name": "payload",
           "schema": {
             "$ref": "#/components/schemas/ErrorPayload"
+          }
+        }
+      ]
+    },
+    {
+      "name": "forum.channel.changed",
+      "summary": "A forum channel was created or archived.",
+      "params": [
+        {
+          "name": "payload",
+          "schema": {
+            "$ref": "#/components/schemas/ForumChannelChangedPayload"
+          }
+        }
+      ]
+    },
+    {
+      "name": "forum.member.changed",
+      "summary": "A forum member was invited, renamed or revoked.",
+      "params": [
+        {
+          "name": "payload",
+          "schema": {
+            "$ref": "#/components/schemas/ForumMemberChangedPayload"
+          }
+        }
+      ]
+    },
+    {
+      "name": "forum.message.posted",
+      "summary": "A message was posted to a forum channel.",
+      "params": [
+        {
+          "name": "payload",
+          "schema": {
+            "$ref": "#/components/schemas/ForumMessagePayload"
+          }
+        }
+      ]
+    },
+    {
+      "name": "forum.message.updated",
+      "summary": "The agent's reply in a forum thread was written, or failed.",
+      "params": [
+        {
+          "name": "payload",
+          "schema": {
+            "$ref": "#/components/schemas/ForumMessagePayload"
           }
         }
       ]

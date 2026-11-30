@@ -287,6 +287,26 @@ def:
             - "tui_gateway/artifact_comments.py"
             - "tests/gateway/test_artifact_comments.py"
             - "website/docs/developer-guide/api/artifact-comments.md"
+    - title: "Forum: channels several people share on one gateway"
+      description: |
+        The owner invites people to the gateway; each connects to `/v1/ws` with their own
+        token (stored hashed in `forum/members.json`) instead of `API_SERVER_KEY`. A `member`
+        socket may call `forum.*` only and is sent `forum.*` events only, enforced where the
+        socket is served; an `admin` token has the owner's reach. Channels and messages live
+        in `forum/forum.db` and every change is broadcast. A message that mentions `@portal`
+        is answered by an ordinary session, one per thread, whose final text is posted back
+        through an in-process-only `prompt.submit` callback. That session never runs as the
+        gateway's own profile: each channel names the profile its agent runs as, refused until
+        that profile exists and its terminal is sandboxed, and `forum.agent.setup` creates one
+        as a clone of the owner's with only chosen folders mounted. A new session is given the
+        channel's brief and its recent conversation.
+      globs:
+        - "tui_gateway/forum_members.py"
+        - "tui_gateway/forum_store.py"
+        - "tui_gateway/forum_agent.py"
+        - "tui_gateway/methods_forum.py"
+        - "tests/gateway/test_forum.py"
+        - "website/docs/developer-guide/api/forum.md"
     - title: "Learning surface"
       description: |
         Courses, flashcard decks and progress as gateway state (`learning.*` RPCs) with a

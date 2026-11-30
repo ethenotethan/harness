@@ -1471,6 +1471,25 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             return None
         return self._check_auth(request)
 
+    def _forum_member_for(self, request: "web.Request") -> Optional[dict]:
+        """Fork (harness): the forum member whose token this upgrade carries, if any. A member
+        token is accepted where the owner's key is (``?api_key=`` or ``Authorization: Bearer``),
+        on the default profile only: the member list belongs to this gateway's home."""
+        profile = _api_request_profile.get()
+        if profile and profile != "default":
+            return None
+        token = request.query.get("api_key", "")
+        if not token:
+            header = request.headers.get("Authorization", "")
+            token = header[7:].strip() if header.startswith("Bearer ") else ""
+        try:
+            from tui_gateway import forum_members
+            return forum_members.authenticate(token)
+        except Exception as exc:
+            # Fail closed; never log the token.
+            logger.warning("forum member lookup failed: %s", type(exc).__name__)
+            return None
+
     @staticmethod
     def _normalize_callback_platform(value: str) -> str:
         normalized = (value or "").strip().lower().replace("-", "_")
@@ -3953,9 +3972,14 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         # HTTP response on failure. Once prepare() is called the connection is
         # upgraded and we can only close the socket. Apple native WebSocket
         # clients may omit Authorization, so this path also supports api_key.
-        auth_err = self._check_ws_auth(request)
+        # Fork (harness): a forum member connects with their own token instead of the owner's
+        # key. Looked up first, so a member's upgrade is not logged as a rejected key.
+        forum_member = self._forum_member_for(request)
+        auth_err = None if forum_member is not None else self._check_ws_auth(request)
         if auth_err:
             return auth_err
+        from tui_gateway import forum_members as _forum_members
+        forum_restricted = _forum_members.is_restricted(forum_member)
 
         ws = WebSocketResponse()
         await ws.prepare(request)
@@ -3973,17 +3997,25 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             not be entered twice.
             """
 
-            __slots__ = ("_ws", "_loop", "_closed", "_send_lock")
+            __slots__ = ("_ws", "_loop", "_closed", "_send_lock", "forum_member")
 
             def __init__(self, ws_: "WebSocketResponse", loop_: asyncio.AbstractEventLoop) -> None:
                 self._ws = ws_
                 self._loop = loop_
                 self._closed = False
                 self._send_lock = asyncio.Lock()
+                # Who authenticated this socket when it was not the owner's key; the forum
+                # handlers read it as the caller (tui_gateway/forum_members.py::caller).
+                self.forum_member = forum_member
 
             def write(self, obj: dict) -> bool:
                 if self._closed:
                     return False
+                # A member held to the forum is sent the forum's events and the answers to
+                # their own calls. Every global broadcast comes through here, so this is the
+                # one place that keeps the owner's sessions and artifacts off their socket.
+                if forum_restricted and not _forum_members.member_may_receive(obj):
+                    return True
                 line = json.dumps(obj, ensure_ascii=False)
                 try:
                     on_loop = asyncio.get_running_loop() is self._loop
@@ -4053,8 +4085,32 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         async def _send_json(obj: dict) -> None:
             await transport._safe_send(json.dumps(obj, ensure_ascii=False))
 
+        async def _forum_refusal(req: Any) -> Optional[dict]:
+            """The error a member's request gets instead of being dispatched, or None."""
+            if forum_member is None:
+                return None
+            rid = req.get("id") if isinstance(req, dict) else None
+            # Re-read on every request: a revoked token must stop working on a socket
+            # that is already open, not only at the next upgrade.
+            live = await asyncio.to_thread(_forum_members.is_active, forum_member["id"])
+            if not live:
+                transport.close()
+                await ws.close()
+                return None
+            method_name = req.get("method") if isinstance(req, dict) else None
+            if forum_restricted and not _forum_members.member_may_call(method_name):
+                return {"jsonrpc": "2.0", "id": rid, "error": {
+                    "code": 4403, "message": "this connection is limited to the forum"}}
+            return None
+
         async def _dispatch_one(req: Any) -> None:
             async with inflight_sem:
+                if forum_member is not None:
+                    refusal = await _forum_refusal(req)
+                    if refusal is not None or transport._closed:
+                        if refusal is not None:
+                            await _send_json(refusal)
+                        return
                 try:
                     resp = await asyncio.to_thread(_tui_server.dispatch, req, transport)
                 except Exception as exc:
