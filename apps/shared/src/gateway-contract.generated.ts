@@ -2519,6 +2519,14 @@ export interface ForumMessagePostResult {
   message: OpenModel
   reply?: OpenModel | null
 }
+export interface ForumThreadSessionParams {
+  message_id?: string | null
+}
+export interface ForumThreadSessionResult {
+  session_id: string
+  profile: string
+  messages: OpenModel[]
+}
 export interface I18nLanguagesResult {
   languages: LanguageOption[]
 }
@@ -6929,6 +6937,8 @@ export interface RpcMethods {
   'forum.message.list': { params: ForumMessageListParams; result: ForumMessageListResult }
   /** Post as the caller; a message that mentions the agent starts its reply. */
   'forum.message.post': { params: ForumMessagePostParams; result: ForumMessagePostResult }
+  /** Read-only transcript of the agent session behind a forum thread. */
+  'forum.thread.session': { params: ForumThreadSessionParams; result: ForumThreadSessionResult }
   /** Who this connection is in the forum, and how the agent is mentioned. */
   'forum.whoami': { params: Params; result: ForumWhoamiResult }
   /** Mark the one-time availability notice as shown on the free-tier identity. */
@@ -7524,6 +7534,7 @@ export const RPC_METHODS = [
   'forum.member.set_password',
   'forum.message.list',
   'forum.message.post',
+  'forum.thread.session',
   'forum.whoami',
   'free_tier.ack_notice',
   'free_tier.challenge_result',

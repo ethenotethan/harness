@@ -1161,6 +1161,22 @@ method("forum.message.post", params=ForumMessagePostParams, result=ForumMessageP
        doc="Post as the caller; a message that mentions the agent starts its reply.")
 
 
+class ForumThreadSessionParams(Params):
+    # An agent reply; the session is the one behind its thread.
+    message_id: str | None = None
+
+
+class ForumThreadSessionResult(Result):
+    session_id: str
+    profile: str
+    # [{role: user|assistant, text, timestamp?} | {role: tool, name, context}]
+    messages: list[OpenModel]
+
+
+method("forum.thread.session", params=ForumThreadSessionParams, result=ForumThreadSessionResult,
+       doc="Read-only transcript of the agent session behind a forum thread.")
+
+
 class ForumMemberChangedPayload(Payload):
     member_id: str
     # invited | renamed | revoked

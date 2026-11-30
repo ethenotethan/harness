@@ -1843,6 +1843,24 @@
       }
     },
     {
+      "name": "forum.thread.session",
+      "summary": "Read-only transcript of the agent session behind a forum thread.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ForumThreadSessionParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ForumThreadSessionResult"
+        }
+      }
+    },
+    {
       "name": "forum.whoami",
       "summary": "Who this connection is in the forum, and how the agent is mentioned.",
       "params": [
@@ -22498,6 +22516,52 @@
           "message"
         ],
         "title": "ForumMessagePostResult",
+        "type": "object"
+      },
+      "ForumThreadSessionParams": {
+        "additionalProperties": false,
+        "properties": {
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message Id"
+          }
+        },
+        "title": "ForumThreadSessionParams",
+        "type": "object"
+      },
+      "ForumThreadSessionResult": {
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "profile": {
+            "title": "Profile",
+            "type": "string"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/OpenModel"
+            },
+            "title": "Messages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "session_id",
+          "profile",
+          "messages"
+        ],
+        "title": "ForumThreadSessionResult",
         "type": "object"
       },
       "ForumWhoamiResult": {

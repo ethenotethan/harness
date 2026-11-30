@@ -103,6 +103,7 @@ Channel names are 1-32 characters of `a-z`, `0-9`, `-` and `_`.
 | `forum.channel.archive` | `channel_id` | `{ channel }` — owner or admin |
 | `forum.message.list` | `channel_id`, `before_seq?`, `limit?` (50, at most 200) | `{ messages, has_more }`, oldest first |
 | `forum.message.post` | `channel_id`, `body`, `thread_id?` | `{ message, reply? }` |
+| `forum.thread.session` | `message_id` (an agent reply) | `{ session_id, profile, messages }` — the transcript of the session behind that thread, read-only |
 
 Errors: `4002` invalid input, `4004` no such channel, message or member,
 `4403` not allowed for this caller.
@@ -141,6 +142,17 @@ the same thread, and starts a turn. When the turn ends,
 - A reply still `working` when the gateway restarts is marked `failed` on the
   next start.
 
+## Reading what the agent did
+
+`forum.thread.session` returns the transcript of the session behind a thread:
+`user` and `assistant` rows with their text, and `tool` rows with the tool's
+name and a short preview of the call, never its output. It is read from the
+profile the thread's session runs as, so it shows a forum agent's work and
+cannot reach the owner's own sessions; a thread bound to the gateway's own
+profile is refused with `4403`. Anyone in the forum may call it. A client that
+is not connected to that profile (every client, for a forum agent) uses this
+rather than `session.resume`.
+
 ## Whose agent answers
 
 Never the owner's. A channel names the profile its agent runs as
@@ -155,14 +167,28 @@ shell is the gateway owner's account. So a mention is answered with a `failed`
 reply, and no session is started, until the channel's profile
 
 - exists,
-- is not the gateway's own (launch) profile, and
+- is not the gateway's own (launch) profile,
+- has had the owner's memory cleared from it (`forum.memory_cleared: true`,
+  written by setup) or holds no built-in memory file,
+- has no external memory provider (`memory.provider`), unless its
+  `config.yaml` says `forum.allow_shared_memory: true`, and
 - runs its terminal on a backend other than `local` (its `config.yaml`, or
   `TERMINAL_BACKEND` in its `.env`), unless its `config.yaml` says
   `forum.allow_unsandboxed_agent: true`.
 
-`forum.agent.setup` makes a profile meet all three. A missing profile is
-created as a clone of the gateway's own: its model settings, keys, persona and
-skills, and none of its memory, sessions or artifacts. Then its terminal is set
+Memory is the reason for the middle two. A profile clone copies the source's
+`memories/MEMORY.md` and `memories/USER.md`, which go into the agent's prompt.
+And an external provider such as Honcho keeps one workspace and one user peer
+per gateway, shared by every profile: an agent using it is given the owner's
+user model and can query it, and what coworkers say would be recorded as the
+owner's.
+
+`forum.agent.setup` makes a profile meet all of them. A missing profile is
+created as a clone of the gateway's own: its model settings, keys, persona
+(`SOUL.md`) and skills. The built-in memory files the clone copied are deleted
+once, and `memory.provider` is removed, so the agent starts knowing nothing
+about the owner; what it notes for itself afterwards is kept. It has no
+sessions or artifacts of the owner's. Then its terminal is set
 to the `docker` backend with only the given `folders` mounted (under
 `/workspace/<name>`, read-only unless `write`), nothing forwarded from the
 host environment, and inherited `mcp_servers` removed. A folder is refused when
@@ -173,7 +199,9 @@ agent should have. The profile's `config.yaml` is rewritten without its
 comments. `docker_available` says whether a `docker` command was found; without
 one the agent's shell tools will fail.
 
-What setup cannot judge is the keys themselves: a cloned key that reaches a
+What setup cannot judge is what the owner wrote into the things it keeps: a
+persona or a skill that says something private still says it to the forum
+agent. Nor can it judge the keys themselves: a cloned key that reaches a
 private account is still a key the forum agent holds. Review `keys`.
 
 A turn that stops to ask for approval waits until the owner opens its session
