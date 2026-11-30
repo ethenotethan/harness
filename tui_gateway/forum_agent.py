@@ -296,6 +296,7 @@ def answer(server, *, channel: dict, message: dict, placeholder: dict) -> None:
     """Run the turn for a mention and settle ``placeholder`` with its outcome.
     The caller holds the thread's claim; this releases it. Returns once the
     turn has started (or failed to); the reply lands from the turn's thread."""
+    from hermes_constants import get_hermes_home, reset_hermes_home_override, set_hermes_home_override
     from tui_gateway import forum_store as store
     from tui_gateway.transport import bind_transport
 
@@ -304,9 +305,18 @@ def answer(server, *, channel: dict, message: dict, placeholder: dict) -> None:
     bind_transport(None)
     root_id = message.get("thread_id") or message["id"]
 
+    # The forum's own home. A turn runs with the agent profile's home bound, and reports
+    # back from there: resolved then, "the forum's database" would be a file in the
+    # agent's profile that holds no channel, and the reply would never be written.
+    forum_home = get_hermes_home()
+
     def settle(body: str, status: str, session_key=None) -> None:
         release(root_id)
-        updated = store.update_message(placeholder["id"], body=body, status=status, session_id=session_key)
+        token = set_hermes_home_override(forum_home)
+        try:
+            updated = store.update_message(placeholder["id"], body=body, status=status, session_id=session_key)
+        finally:
+            reset_hermes_home_override(token)
         if updated is not None:
             server._broadcast_global_event(
                 "forum.message.updated", {"channel_id": channel["id"], "message": updated})

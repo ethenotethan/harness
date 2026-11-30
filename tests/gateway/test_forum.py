@@ -330,6 +330,7 @@ class _Agent:
         self.reply = lambda prompt: {"status": "settled", "text": "Deploy 41 failed on a migration."}
         self.hold = None  # set to a threading.Event to keep a turn running
         self.then_fallback = False  # also send what the turn thread sends when it ends
+        self.profile_home = None  # the home bound while the turn reports back
         self.done = threading.Event()
         monkeypatch.setitem(server._methods, "session.create", self._create)
         monkeypatch.setitem(server._methods, "session.resume", self._resume)
@@ -359,7 +360,13 @@ class _Agent:
         def finish():
             if self.hold is not None:
                 self.hold.wait(5)
-            callback(self.reply(params["text"]))
+            # A real turn reports back with the agent profile's home bound, not the forum's.
+            token = set_hermes_home_override(self.profile_home) if self.profile_home else None
+            try:
+                callback(self.reply(params["text"]))
+            finally:
+                if token is not None:
+                    reset_hermes_home_override(token)
             if self.then_fallback:
                 callback({"status": "failed", "text": "", "error": "the agent did not start", "fallback": True})
             self.done.set()
@@ -466,6 +473,22 @@ def test_a_turn_that_does_not_produce_a_reply_says_why(hermes_home, events, monk
     agent.wait()
     settled = store.get_message(posted["reply"]["id"])
     assert settled["status"] == "failed" and expected in settled["body"]
+
+
+def test_a_reply_is_written_to_the_forum_even_though_the_turn_reports_from_the_agents_profile(
+        hermes_home, events, monkeypatch, tmp_path):
+    from tui_gateway import forum_store as store
+
+    agent = _Agent(monkeypatch)
+    agent.profile_home = tmp_path / "profiles" / "forum"
+    agent.profile_home.mkdir(parents=True)
+    posted = _call("forum.message.post", {"channel_id": _general()["id"], "body": "@portal what broke?"})["result"]
+    agent.wait()
+
+    settled = store.get_message(posted["reply"]["id"])
+    assert settled["body"] == "Deploy 41 failed on a migration." and "status" not in settled
+    assert _updated(events) == [settled]
+    assert not (agent.profile_home / "forum").exists(), "the forum must not grow a second database in the agent's profile"
 
 
 def test_a_turn_that_ends_without_reporting_still_settles_the_reply(hermes_home, events, monkeypatch):
@@ -856,12 +879,30 @@ def test_prompt_submit_tells_the_forum_when_the_turn_thread_ends_without_an_outc
         heard.append(result)
         done.set()
 
-    monkeypatch.setattr(server, "_run_after_agent_ready", lambda *a, **k: None)
+    monkeypatch.setattr(server, "_run_after_agent_ready", lambda *a, **k: False)
     started = server._methods["prompt.submit"]("t-2", {
         "session_id": created["session_id"], "text": "hello", "_forum_terminal_callback": callback})
     assert started["result"]["status"] == "streaming"
     assert done.wait(5)
     assert heard == [{"status": "failed", "text": "", "error": "model credentials are missing", "fallback": True}]
+
+    # A turn that WAS started runs on its own thread and reports for itself. The
+    # submit thread ending is not its end: saying so would fail a reply on its way.
+    heard.clear()
+    done.clear()
+    session["running"] = False
+    ended = threading.Event()
+
+    def started_turn(*a, **k):
+        ended.set()
+        return True
+
+    monkeypatch.setattr(server, "_run_after_agent_ready", started_turn)
+    server._methods["prompt.submit"]("t-2b", {
+        "session_id": created["session_id"], "text": "hello", "_forum_terminal_callback": callback})
+    assert ended.wait(5)
+    session["_run_thread"].join(5)
+    assert heard == []
 
     # A client cannot set the callback: only a callable is accepted, and JSON carries none.
     session["running"] = False

@@ -691,7 +691,7 @@ def _run_after_agent_ready(
             session["running"] = False
             session["last_active"] = time.time()
         _emit("session.info", sid, _session_info(session.get("agent"), session))
-        return
+        return False
     with session["history_lock"]:
         if session.get("_turn_cancel_requested") or not session.get("running"):
             session["running"] = False
@@ -701,8 +701,11 @@ def _run_after_agent_ready(
                 "Turn cancelled before the agent was ready"
                 if session.get("_turn_cancel_requested")
                 else "Session no longer running before the agent was ready")})
-            return
-    _run_prompt_submit(
+            return False
+    # Fork (harness): whether the turn was started. It runs on its own thread
+    # (_start_session_work), so this returns long before it ends; a started turn reports
+    # its own outcome to its terminal callback, and one that was not started never will.
+    return _run_prompt_submit(
         rid, sid, session, text, display_kind=display_kind, display_metadata=display_metadata,
         image_paths=hosted_images, terminal_callback=hosted_terminal_callback, turn_author=turn_author,
         chat_mode=chat_mode)
@@ -976,16 +979,18 @@ def _(rid, params: dict) -> dict:
     if not _restart_completed_failed_agent_build(sid, session, session.get("agent_ready")):
         _start_agent_build(sid, session)
     def _turn_thread():
+        started = False
         try:
-            _run_after_agent_ready(
+            started = bool(_run_after_agent_ready(
                 rid, sid, session, text, display_kind, display_metadata,
-                hosted_terminal_callback or forum_terminal_callback, turn_author, hosted_images, chat_mode)
+                hosted_terminal_callback or forum_terminal_callback, turn_author, hosted_images, chat_mode))
         finally:
-            # Fork (harness): a turn can end without a receipt (the agent never built, the turn
-            # was cancelled before it was ready, the thread raised). The forum has a reply
-            # waiting on this turn, so it is always told; a callback that already heard the
-            # turn's outcome ignores this one (tui_gateway/forum_agent.py).
-            if forum_terminal_callback is not None:
+            # Fork (harness): a turn that was never started has nobody to report its outcome
+            # (the agent never built, the turn was cancelled before it was ready, it was not
+            # admitted, this thread raised). The forum has a reply waiting, so it is told here.
+            # A turn that WAS started is still running on its own thread at this point and
+            # reports for itself; telling the forum now would fail a reply that is on its way.
+            if forum_terminal_callback is not None and not started:
                 reason = session.get("agent_error") or "the agent did not start"
                 forum_terminal_callback({"status": "failed", "text": "", "error": str(reason), "fallback": True})
 
