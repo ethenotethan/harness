@@ -97,6 +97,28 @@ def clean_name(value) -> str:
     return name
 
 
+# Names a person may not take: they are how the agent and the system sign their messages.
+RESERVED_NAMES = frozenset({"portal", "system", "owner"})
+
+
+def _name_taken(data: dict, name: str, *, except_id: str = "", owner_too: bool = True) -> bool:
+    """Whether *name* would let someone pass for another: it is the agent's,
+    the gateway owner's, or another person's here. Compared without case, as a
+    reader would.
+
+    ``owner_too=False`` is for an admin account: whoever holds the gateway's
+    key makes one in their own name, which is the name the key's holder
+    already goes by."""
+    wanted = name.casefold()
+    if wanted in RESERVED_NAMES:
+        return True
+    if owner_too and except_id != OWNER_ID and wanted == owner()["name"].casefold():
+        return True
+    return any(
+        m["name"].casefold() == wanted for m in data["members"]
+        if not m.get("revoked_at") and m["id"] != except_id)
+
+
 def _public(record: dict) -> dict:
     """A member as others see them: never a token digest or the password hash."""
     return {
@@ -152,8 +174,7 @@ def invite(name, role: str = "member") -> tuple[dict, str]:
         active = [m for m in data["members"] if not m.get("revoked_at")]
         if len(active) >= MAX_MEMBERS:
             raise ValueError(f"member limit reached ({MAX_MEMBERS})")
-        taken = {m["name"].casefold() for m in active} | {owner()["name"].casefold()}
-        if name.casefold() in taken:
+        if _name_taken(data, name):
             raise ValueError(f"the name {name!r} is already in use")
         record = {
             "id": f"u-{uuid.uuid4().hex[:10]}",
@@ -171,6 +192,9 @@ def rename(member_id: str, name) -> Optional[dict]:
     name = clean_name(name)
     with _lock:
         data = _load()
+        # A new name must not be someone else's: a message carries only the name.
+        if _name_taken(data, name, except_id=member_id):
+            raise ValueError(f"the name {name!r} is already in use")
         if member_id == OWNER_ID:
             data["owner_name"] = name
             _write_json(_members_file(), data)
@@ -274,9 +298,9 @@ def create_account(username, name, password, role: str = "member") -> dict:
         active = [m for m in data["members"] if not m.get("revoked_at")]
         if len(active) >= MAX_MEMBERS:
             raise ValueError(f"member limit reached ({MAX_MEMBERS})")
-        if any(m.get("username") == username for m in active):
+        if username in RESERVED_NAMES or any(m.get("username") == username for m in active):
             raise ValueError(f"the username {username!r} is already in use")
-        if name.casefold() in {m["name"].casefold() for m in active}:
+        if _name_taken(data, name, owner_too=role != "admin"):
             raise ValueError(f"the name {name!r} is already in use")
         record = {
             "id": f"u-{uuid.uuid4().hex[:10]}", "username": username, "name": name, "role": role,
@@ -295,11 +319,22 @@ def login(username, password) -> Optional[tuple[dict, str]]:
     if not isinstance(username, str) or not isinstance(password, str) or len(password) > MAX_PASSWORD_CHARS:
         return None
     wanted = username.strip().lower()
+
+    def find(data: dict) -> Optional[dict]:
+        return next(
+            (m for m in data["members"] if m.get("username") == wanted and not m.get("revoked_at")), None)
+
+    # The hash is slow on purpose, so it is checked without the lock: one sign-in must not
+    # hold up every other change to the member list.
+    seen = find(_load())
+    stored = seen.get("password") if seen else _DUMMY_HASH
+    if not _password_matches(stored, password) or seen is None:
+        return None
     with _lock:
         data = _load()
-        record = next(
-            (m for m in data["members"] if m.get("username") == wanted and not m.get("revoked_at")), None)
-        if not _password_matches(record.get("password") if record else _DUMMY_HASH, password) or record is None:
+        record = find(data)
+        # Revoked, or its password changed, while the hash was being checked.
+        if record is None or record.get("password") != stored:
             return None
         token = TOKEN_PREFIX + secrets.token_urlsafe(32)
         sessions = record.get("sessions") if isinstance(record.get("sessions"), list) else []

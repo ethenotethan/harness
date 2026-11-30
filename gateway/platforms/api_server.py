@@ -1471,6 +1471,13 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             return None
         return self._check_auth(request)
 
+    def _forum_login_slots(self) -> asyncio.Semaphore:
+        """At most this many password checks at once (made on first use, on the server's loop)."""
+        slots = getattr(self, "_forum_login_semaphore", None)
+        if slots is None:
+            slots = self._forum_login_semaphore = asyncio.Semaphore(4)
+        return slots
+
     async def _handle_forum_login(self, request: "web.Request") -> "web.Response":
         """POST /v1/forum/login — Fork (harness): exchange a forum account's username and
         password for the token its client connects to ``/v1/ws`` with. Unauthenticated by
@@ -1496,8 +1503,10 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         if (wait := forum_members.sign_in_blocked(key)) > 0:
             return refused(429, "too_many_attempts", "too many wrong attempts; try again shortly",
                            retry_after=int(wait) + 1)
-        # scrypt is deliberately slow: off the event loop.
-        result = await asyncio.to_thread(forum_members.login, username, password)
+        # scrypt is deliberately slow: off the event loop, and only a few at a time, so a
+        # flood of sign-ins queues here instead of taking every worker thread from the gateway.
+        async with self._forum_login_slots():
+            result = await asyncio.to_thread(forum_members.login, username, password)
         forum_members.note_sign_in(key, result is not None)
         if result is None:
             logger.warning("forum sign-in refused: %s", self._request_audit_log_suffix(request))

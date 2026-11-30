@@ -215,6 +215,62 @@ def test_usernames_and_names_are_each_used_once(hermes_home):
         members.create_account("ada2", "ada", "correct horse")
 
 
+def test_nobody_can_take_the_name_of_the_agent_the_owner_or_another_person(hermes_home, events):
+    """A message carries its author's name and nothing else a reader checks."""
+    from tui_gateway import forum_members as members
+
+    members.rename("owner", "Ethen")
+    ada = members.create_account("ada", "Ada", "correct horse")
+    bo, _ = members.invite("Bo")
+
+    for name in ("Portal", "portal", " PORTAL ", "System", "ethen", "Bo"):
+        assert _call("forum.member.rename", {"name": name}, member=ada)["error"]["code"] == 4002, name
+    for name in ("Portal", "System", "bo", "ADA", "Ethen"):
+        with pytest.raises(ValueError, match="already in use"):
+            members.create_account("eve", name, "correct horse")
+        with pytest.raises(ValueError, match="already in use"):
+            members.invite(name)
+    # The key's holder makes an admin account in the name they already go by.
+    assert members.create_account("ethen", "Ethen", "correct horse", "admin")["name"] == "Ethen"
+    with pytest.raises(ValueError, match="username"):
+        members.create_account("portal", "Someone", "correct horse")
+    assert _call("forum.member.rename", {"name": "ada"}, member=bo)["error"]["code"] == 4002
+
+    # Keeping your own name, or changing only its case, is not taking someone's.
+    assert _call("forum.member.rename", {"name": "ADA"}, member=ada)["result"]["member"]["name"] == "ADA"
+    assert members.rename("owner", "E.")["name"] == "E."
+    # A name is free again once its holder is gone.
+    members.revoke(bo["id"])
+    assert _call("forum.member.rename", {"name": "Bo"}, member=ada)["result"]["member"]["name"] == "Bo"
+
+
+def test_a_sign_in_that_loses_a_race_with_a_revoke_or_a_password_change_is_refused(hermes_home, monkeypatch):
+    from tui_gateway import forum_members as members
+
+    ada = members.create_account("ada", "Ada", "correct horse")
+    real = members._password_matches
+
+    def revoke_meanwhile(stored, password):
+        matched = real(stored, password)
+        members.revoke(ada["id"])
+        return matched
+
+    monkeypatch.setattr(members, "_password_matches", revoke_meanwhile)
+    assert members.login("ada", "correct horse") is None
+
+    bo = members.create_account("bo", "Bo", "correct horse")
+
+    def change_meanwhile(stored, password):
+        matched = real(stored, password)
+        monkeypatch.setattr(members, "_password_matches", real)
+        members.set_password(bo["id"], "battery staple")
+        return matched
+
+    monkeypatch.setattr(members, "_password_matches", change_meanwhile)
+    assert members.login("bo", "correct horse") is None
+    assert members.login("bo", "battery staple")[0] == bo
+
+
 def test_wrong_passwords_lock_a_username_out_for_a_while_and_a_right_one_clears_the_count(hermes_home, monkeypatch):
     from tui_gateway import forum_members as members
 
