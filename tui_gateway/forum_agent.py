@@ -19,7 +19,9 @@ mention while the thread's turn is still running is refused rather than queued.
 The agent in the forum is not the owner's agent. Every forum session runs as
 the ``forum`` profile, which has its own memory, sessions, artifacts and keys,
 so a member cannot have it read out what the owner keeps in theirs. A profile
-does not confine the terminal, though: on the ``local`` backend the agent's
+has to be made to forget the owner, though: a clone copies the owner's memory
+files, and an external memory provider keeps one model of the owner for every
+profile on the gateway. Nor does a profile confine the terminal: on the ``local`` backend the agent's
 shell is the owner's account and reads the owner's files. So a mention is
 refused (``agent_problem``) until the ``forum`` profile exists and its terminal
 runs somewhere else, unless the owner writes ``forum.allow_unsandboxed_agent:
@@ -37,6 +39,9 @@ logger = logging.getLogger(__name__)
 AGENT = {"id": "portal", "name": "Portal"}
 # The profile a channel's sessions run as unless the owner binds it to another.
 PROFILE = "forum"
+# The built-in memory a profile clone copies from its source: what the agent has noted, and
+# what it knows about its user.
+MEMORY_FILES = ("memories/MEMORY.md", "memories/USER.md")
 MENTION = "@portal"
 # Not part of an address or another handle: "a@portal.dev" and "@portalfan" are not mentions.
 _MENTION_RE = re.compile(r"(?<![\w@.])@portal(?![\w-])", re.IGNORECASE)
@@ -93,6 +98,22 @@ def agent_problem(profile: str = PROFILE) -> str | None:
             if name.strip() == "TERMINAL_BACKEND" and value.strip():
                 backend = value.strip().strip("\"'").lower()
     forum = config.get("forum") if isinstance(config.get("forum"), dict) else {}
+    # What the owner's agent remembers about the owner must not come along. A clone copies the
+    # built-in memory files, and an external provider (Honcho and the like) keeps one user
+    # model per gateway that every profile shares: either one puts the owner's memory in this
+    # agent's prompt, where anyone in the channel can ask for it.
+    home = profiles.get_profile_dir(profile)
+    if forum.get("memory_cleared") is not True and any((home / name).is_file() for name in MEMORY_FILES):
+        return (
+            "This channel's agent may still hold the gateway owner's memory, copied when it was made. "
+            "The owner runs the forum agent setup again, which clears it.")
+    memory = config.get("memory") if isinstance(config.get("memory"), dict) else {}
+    if str(memory.get("provider") or "").strip() and forum.get("allow_shared_memory") is not True:
+        return (
+            f"This channel's agent uses the memory provider `{memory.get('provider')}`, which shares one "
+            "model of the gateway's owner across every agent on it. The owner runs the forum agent setup "
+            f"again, which turns it off, or accepts that with `forum.allow_shared_memory: true` in the "
+            f"`{profile}` profile's config.yaml.")
     if backend == "local" and forum.get("allow_unsandboxed_agent") is not True:
         return (
             "This channel's agent is not sandboxed: its terminal would run as the gateway owner's account and "
@@ -139,13 +160,15 @@ def setup_agent(profile: str, folders) -> dict:
     """Make *profile* a forum agent: a copy of the owner's agent that can do
     what it does but reach only what is shared with it.
 
-    A missing profile is created as a clone of the launch profile (its model
-    settings, keys, persona and skills; none of its memory, sessions or
-    artifacts). Then, cloned or not, its terminal is put in a container that
-    mounts only *folders*, with nothing forwarded from the host environment,
-    and any MCP servers the clone inherited are dropped: they are how an agent
-    reaches the owner's accounts, so the owner adds back the ones a forum agent
-    should have. The keys the profile holds are returned by name for the same
+    A missing profile is created as a clone of the launch profile: its model
+    settings, keys, persona and skills. A clone also copies the owner's
+    built-in memory files and keeps the owner's memory provider switched on,
+    so both are removed here: this agent starts knowing nothing about the
+    owner. Then, cloned or not, its terminal is put in a container that mounts
+    only *folders*, with nothing forwarded from the host environment, and any
+    MCP servers the clone inherited are dropped: they are how an agent reaches
+    the owner's accounts, so the owner adds back the ones a forum agent should
+    have. The keys the profile holds are returned by name for the same
     reason. The profile's config.yaml is rewritten, losing its comments."""
     import shutil
 
@@ -171,10 +194,20 @@ def setup_agent(profile: str, folders) -> dict:
     removed = [key for key in ("mcp_servers",) if config.pop(key, None)]
     forum = config.get("forum") if isinstance(config.get("forum"), dict) else {}
     forum.pop("allow_unsandboxed_agent", None)
-    if forum:
-        config["forum"] = forum
-    else:
-        config.pop("forum", None)
+    forum.pop("allow_shared_memory", None)
+    # The owner's memory does not come along. Cleared once: after that the files are this
+    # agent's own notes about the forum, and are left alone.
+    if forum.get("memory_cleared") is not True:
+        for name in MEMORY_FILES:
+            if (home / name).is_file():
+                (home / name).unlink()
+                removed.append(name)
+        forum["memory_cleared"] = True
+    memory = config.get("memory") if isinstance(config.get("memory"), dict) else {}
+    if str(memory.get("provider") or "").strip():
+        removed.append(f"memory.provider ({memory.pop('provider')})")
+        config["memory"] = memory
+    config["forum"] = forum
     config_file.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
 
     env_file, keys = home / ".env", []
