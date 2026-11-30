@@ -2424,6 +2424,27 @@ export interface ForumMemberInviteResult {
   member: OpenModel
   token: string
 }
+export interface ForumMemberCreateParams {
+  username?: string | null
+  name?: string | null
+  password?: string | null
+  role?: string | null
+}
+export interface ForumAccountResult {
+  member: OpenModel
+}
+export interface ForumMemberSetPasswordParams {
+  member_id?: string | null
+  password?: string | null
+  current_password?: string | null
+  token?: string | null
+}
+export interface ForumLogoutParams {
+  token?: string | null
+}
+export interface ForumLogoutResult {
+  signed_out: boolean
+}
 export interface ForumMemberRenameParams {
   member_id?: string | null
   name?: string | null
@@ -6890,6 +6911,10 @@ export interface RpcMethods {
   'forum.channel.list': { params: ForumChannelListParams; result: ForumChannelListResult }
   /** Change a channel's topic or the context its agent sessions start with. */
   'forum.channel.update': { params: ForumChannelUpdateParams; result: ForumChannelResult }
+  /** Sign this device out of its forum account. */
+  'forum.logout': { params: ForumLogoutParams; result: ForumLogoutResult }
+  /** Add a person who signs in with a username and a password. Owner or admin only. */
+  'forum.member.create': { params: ForumMemberCreateParams; result: ForumAccountResult }
   /** Add a person and mint the token they connect with. Owner or admin only. */
   'forum.member.invite': { params: ForumMemberInviteParams; result: ForumMemberInviteResult }
   /** The owner and every member who can still connect. */
@@ -6898,6 +6923,8 @@ export interface RpcMethods {
   'forum.member.rename': { params: ForumMemberRenameParams; result: ForumMemberResult }
   /** Stop a member's token working. Owner or admin only. */
   'forum.member.revoke': { params: ForumMemberRevokeParams; result: ForumMemberRevokedResult }
+  /** Change your own password, or as owner or admin reset someone else's. */
+  'forum.member.set_password': { params: ForumMemberSetPasswordParams; result: ForumAccountResult }
   /** A page of a channel's messages, oldest first. */
   'forum.message.list': { params: ForumMessageListParams; result: ForumMessageListResult }
   /** Post as the caller; a message that mentions the agent starts its reply. */
@@ -7488,10 +7515,13 @@ export const RPC_METHODS = [
   'forum.channel.create',
   'forum.channel.list',
   'forum.channel.update',
+  'forum.logout',
+  'forum.member.create',
   'forum.member.invite',
   'forum.member.list',
   'forum.member.rename',
   'forum.member.revoke',
+  'forum.member.set_password',
   'forum.message.list',
   'forum.message.post',
   'forum.whoami',

@@ -975,6 +975,48 @@ method("forum.member.invite", params=ForumMemberInviteParams, result=ForumMember
        doc="Add a person and mint the token they connect with. Owner or admin only.")
 
 
+class ForumAccountResult(Result):
+    member: OpenModel
+
+
+class ForumMemberCreateParams(Params):
+    username: str | None = None
+    name: str | None = None
+    password: str | None = None
+    # member (forum only) | admin (everything the owner's key allows)
+    role: str | None = None
+
+
+method("forum.member.create", params=ForumMemberCreateParams, result=ForumAccountResult,
+       doc="Add a person who signs in with a username and a password. Owner or admin only.")
+
+
+class ForumMemberSetPasswordParams(Params):
+    # Omitted = the caller.
+    member_id: str | None = None
+    password: str | None = None
+    # Required to change your own.
+    current_password: str | None = None
+    # The caller's own token, to stay signed in on this device.
+    token: str | None = None
+
+
+method("forum.member.set_password", params=ForumMemberSetPasswordParams, result=ForumAccountResult,
+       doc="Change your own password, or as owner or admin reset someone else's.")
+
+
+class ForumLogoutParams(Params):
+    token: str | None = None
+
+
+class ForumLogoutResult(Result):
+    signed_out: bool
+
+
+method("forum.logout", params=ForumLogoutParams, result=ForumLogoutResult,
+       doc="Sign this device out of its forum account.")
+
+
 class ForumMemberRenameParams(Params):
     # Omitted = the caller.
     member_id: str | None = None
