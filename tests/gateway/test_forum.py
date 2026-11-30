@@ -555,8 +555,13 @@ def forum_profile(tmp_path, monkeypatch):
         (root / name).mkdir(parents=True)
         (root / name / "config.yaml").write_text(
             "model:\n  default: big-model\nterminal:\n  backend: local\n  docker_forward_env:\n    - GITHUB_TOKEN\n"
+            "memory:\n  provider: honcho\n  memory_enabled: true\n"
             "mcp_servers:\n  bank:\n    command: bank-mcp\n")
         (root / name / ".env").write_text("ANTHROPIC_API_KEY=sk-secret\nexport TERMINAL_BACKEND=local\n# note\nBANK_TOKEN=t\n")
+        # ...and, as the real clone does, the owner's built-in memory.
+        (root / name / "memories").mkdir()
+        (root / name / "memories" / "MEMORY.md").write_text("The owner's savings are at Bank X.")
+        (root / name / "memories" / "USER.md").write_text("The owner lives at 1 Private Road.")
         return root / name
 
     monkeypatch.setattr(profiles, "profile_exists", lambda name: profile_dir(name).is_dir())
@@ -633,19 +638,55 @@ def test_setting_up_the_forum_agent_clones_the_owners_and_sandboxes_it_to_the_sh
     assert result["folders"] == [f"{repo.resolve()}:/workspace/infra", f"{docs.resolve()}:/workspace/docs:ro"]
     # Names only, so the owner can see what the clone holds without it leaving the gateway.
     assert result["keys"] == ["ANTHROPIC_API_KEY", "BANK_TOKEN"] and "sk-secret" not in json.dumps(result)
-    assert result["removed"] == ["mcp_servers"]
+    # The clone came with the owner's memory files and memory provider. Neither stays.
+    assert result["removed"] == ["mcp_servers", "memories/MEMORY.md", "memories/USER.md", "memory.provider (honcho)"]
+    assert not (forum_profile / "memories" / "MEMORY.md").exists()
+    assert not (forum_profile / "memories" / "USER.md").exists()
     assert "problem" not in result and forum_agent.agent_problem() is None
 
     config = yaml.safe_load((forum_profile / "config.yaml").read_text())
     assert config["model"] == {"default": "big-model"}  # the same brain
     assert config["terminal"]["backend"] == "docker"
     assert config["terminal"]["docker_forward_env"] == [] and "mcp_servers" not in config
+    assert config["memory"] == {"memory_enabled": True} and config["forum"] == {"memory_cleared": True}
     assert "TERMINAL_BACKEND" not in (forum_profile / ".env").read_text()
     assert "ANTHROPIC_API_KEY=sk-secret" in (forum_profile / ".env").read_text()
 
-    # Running it again changes what is shared and does not clone twice.
+    # Running it again changes what is shared and does not clone twice. What the forum
+    # agent has noted for itself since is its own, and is kept.
+    (forum_profile / "memories" / "MEMORY.md").write_text("The team deploys on Tuesdays.")
     again = _call("forum.agent.setup", {"folders": [{"path": str(docs)}]})["result"]
     assert again["created"] is False and again["folders"] == [f"{docs.resolve()}:/workspace/docs:ro"]
+    assert again["removed"] == [] and (forum_profile / "memories" / "MEMORY.md").read_text().startswith("The team")
+
+
+def test_an_agent_that_may_remember_the_owner_does_not_answer(hermes_home, forum_profile):
+    """A forum agent made before setup cleared memory, or one whose memory
+    provider was switched back on."""
+    import hermes_yaml as yaml
+    from tui_gateway import forum_agent
+
+    forum_profile.mkdir(parents=True)
+    (forum_profile / "memories").mkdir()
+    config = forum_profile / "config.yaml"
+    config.write_text("terminal:\n  backend: docker\n")
+    assert forum_agent.agent_problem() is None
+
+    (forum_profile / "memories" / "USER.md").write_text("The owner lives at 1 Private Road.")
+    assert "may still hold the gateway owner's memory" in forum_agent.agent_problem()
+    assert _call("forum.agent.setup", {"folders": []})["result"]["removed"] == ["memories/USER.md"]
+    assert forum_agent.agent_problem() is None
+
+    settled = yaml.safe_load(config.read_text())
+    settled["memory"] = {"provider": "honcho"}
+    config.write_text(yaml.safe_dump(settled))
+    assert "shares one model of the gateway's owner" in forum_agent.agent_problem()
+    settled["forum"]["allow_shared_memory"] = True
+    config.write_text(yaml.safe_dump(settled))
+    assert forum_agent.agent_problem() is None
+    # Setup takes the opt-in away again along with the provider.
+    assert _call("forum.agent.setup", {"folders": []})["result"]["removed"] == ["memory.provider (honcho)"]
+    assert "allow_shared_memory" not in yaml.safe_load(config.read_text())["forum"]
 
 
 def test_a_folder_that_would_hand_over_the_owners_files_is_refused(hermes_home, forum_profile, tmp_path):
