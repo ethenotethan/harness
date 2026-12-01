@@ -306,6 +306,30 @@ method("artifact.categorize", params=ArtifactCategorizeParams, result=ArtifactRe
 
 class ArtifactListResult(Result):
     artifacts: list[OpenModel]
+    # Folders whose artifacts are shared with everyone invited to the gateway.
+    shared_folders: list[str] | None = None
+
+
+class ArtifactShareParams(ArtifactIdParams):
+    # true = shared, false = private whatever its folder, null = follow its folder.
+    shared: bool | None = None
+
+
+method("artifact.share", params=ArtifactShareParams, result=ArtifactResult,
+       doc="Share one artifact, keep it private, or let it follow its folder. Owner or admin.")
+
+
+class ArtifactShareFolderParams(Params):
+    category: str | None = None
+    shared: bool | None = None
+
+
+class ArtifactSharedFoldersResult(Result):
+    shared_folders: list[str]
+
+
+method("artifact.share_folder", params=ArtifactShareFolderParams, result=ArtifactSharedFoldersResult,
+       doc="Share a folder of artifacts, or stop sharing it. Owner or admin.")
 
 
 method("artifact.list", params=Params, result=ArtifactListResult, doc="All artifacts without content, newest first.")
@@ -921,6 +945,16 @@ class ArtifactChangedPayload(Payload):
     # The folder the artifact is filed under ("" = uncategorized). Filing does
     # not move `rev`, so a client reads the new category from here.
     category: str | None = None
+    # Whether it is shared, when sharing is what changed.
+    shared: bool | None = None
+
+
+class ArtifactSharedFoldersPayload(Payload):
+    shared_folders: list[str]
+
+
+event("artifact.shared_folders.changed", ArtifactSharedFoldersPayload,
+      doc="The set of shared artifact folders changed.")
 
 
 event("artifact.changed", ArtifactChangedPayload, doc="An artifact was written, acted on, filed or deleted.")

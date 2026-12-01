@@ -4167,6 +4167,14 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             if forum_restricted and not _forum_members.member_may_call(method_name):
                 return {"jsonrpc": "2.0", "id": rid, "error": {
                     "code": 4403, "message": "this connection is limited to the forum"}}
+            if forum_restricted and not method_name.startswith("forum.") and method_name != "gateway.capabilities":
+                # A shared surface: let through only what the owner has shared.
+                from tui_gateway import sharing as _sharing
+                params = req.get("params")
+                problem = await asyncio.to_thread(
+                    _sharing.check_member_request, method_name, params, forum_member)
+                if problem is not None:
+                    return {"jsonrpc": "2.0", "id": rid, "error": problem}
             return None
 
         async def _dispatch_one(req: Any) -> None:

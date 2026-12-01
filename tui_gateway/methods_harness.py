@@ -807,6 +807,55 @@ def _(rid, params: dict) -> dict:
         logger.exception("artifact.categorize failed")
         return _err(rid, 5210, str(e))
 
+@method("artifact.share")
+def _(rid, params: dict) -> dict:
+    """Share one artifact with everyone invited to this gateway (true), keep
+    it private whatever its folder (false), or let it follow its folder again
+    (null). Metadata only. Owner or admin."""
+    try:
+        from tui_gateway import forum_members
+        from tui_gateway.artifact_store import is_shared, set_shared
+
+        if not forum_members.is_manager(forum_members.caller(current_transport())):
+            return _err(rid, 4403, "only the owner or an admin can change what is shared")
+        shared = params.get("shared")
+        stored = set_shared(str(params.get("id", "")), shared if isinstance(shared, bool) else None)
+        if stored is None:
+            return _err(rid, 4004, "artifact not found")
+        # Broadcast, not _emit: the people it was just shared with are on other sockets.
+        _broadcast_global_event("artifact.changed", {
+            "id": stored["id"], "kind": stored.get("kind", ""), "title": stored.get("title", ""),
+            "rev": stored.get("rev", 0), "updated_at": stored.get("updated_at", ""),
+            "updated_by": stored.get("updated_by", ""), "category": stored.get("category", ""),
+            "shared": is_shared(stored),
+        })
+        return _ok(rid, {"artifact": {
+            **{key: value for key, value in stored.items() if key != "content"}, "shared": is_shared(stored)}})
+    except Exception as e:
+        logger.exception("artifact.share failed")
+        return _err(rid, 5210, str(e))
+
+
+@method("artifact.share_folder")
+def _(rid, params: dict) -> dict:
+    """Share a folder (every artifact filed under it, now and later) or stop
+    sharing it. Owner or admin."""
+    try:
+        from tui_gateway import forum_members
+        from tui_gateway.artifact_store import set_folder_shared
+
+        if not forum_members.is_manager(forum_members.caller(current_transport())):
+            return _err(rid, 4403, "only the owner or an admin can change what is shared")
+        folders = set_folder_shared(params.get("category"), params.get("shared") is not False)
+        _broadcast_global_event("artifact.shared_folders.changed", {"shared_folders": folders})
+        return _ok(rid, {"shared_folders": folders})
+    except ValueError as e:
+        return _err(rid, 4001, str(e))
+    except Exception as e:
+        logger.exception("artifact.share_folder failed")
+        return _err(rid, 5210, str(e))
+
+
 @method("artifact.get")
 def _(rid, params: dict) -> dict:
     """Fetch one artifact with content."""
@@ -816,7 +865,9 @@ def _(rid, params: dict) -> dict:
         artifact = get_artifact(str(params.get("id", "")))
         if artifact is None:
             return _err(rid, 4004, "artifact not found")
-        return _ok(rid, {"artifact": artifact})
+        from tui_gateway.artifact_store import is_shared
+
+        return _ok(rid, {"artifact": {**artifact, "shared": is_shared(artifact)}})
     except Exception as e:
         logger.exception("artifact.get failed")
         return _err(rid, 5211, str(e))
@@ -825,9 +876,15 @@ def _(rid, params: dict) -> dict:
 def _(rid, params: dict) -> dict:
     """All artifacts without content, newest first."""
     try:
-        from tui_gateway.artifact_store import list_artifacts
+        from tui_gateway import forum_members, sharing
+        from tui_gateway.artifact_store import is_shared, list_artifacts, shared_folders
 
-        return _ok(rid, {"artifacts": list_artifacts()})
+        folders = shared_folders()
+        artifacts = [{**a, "shared": is_shared(a, folders)} for a in list_artifacts()]
+        # A member is shown what is shared and nothing else, the folder list included.
+        if forum_members.is_restricted(getattr(current_transport(), "forum_member", None)):
+            artifacts = sharing.filter_list(artifacts)
+        return _ok(rid, {"artifacts": artifacts, "shared_folders": folders})
     except Exception as e:
         logger.exception("artifact.list failed")
         return _err(rid, 5212, str(e))
@@ -1263,6 +1320,8 @@ def _(rid, params: dict) -> dict:
             "artifact.revisions",
             "artifact.revision",
             "artifact.categorize",
+            "artifact.share",
+            "artifact.share_folder",
             "artifact.action",
             "artifact.action.invoke",
             "artifact.action.confirm",
