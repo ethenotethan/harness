@@ -511,6 +511,42 @@
       }
     },
     {
+      "name": "artifact.share",
+      "summary": "Share one artifact, keep it private, or let it follow its folder. Owner or admin.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ArtifactShareParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ArtifactResult"
+        }
+      }
+    },
+    {
+      "name": "artifact.share_folder",
+      "summary": "Share a folder of artifacts, or stop sharing it. Owner or admin.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ArtifactShareFolderParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ArtifactSharedFoldersResult"
+        }
+      }
+    },
+    {
       "name": "billing.auto_reload",
       "summary": "Enable/disable auto top-up with its threshold and reload amount (billing:manage).",
       "params": [
@@ -7725,6 +7761,18 @@
             ],
             "default": null,
             "title": "Category"
+          },
+          "shared": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Shared"
           }
         },
         "required": [
@@ -8073,6 +8121,21 @@
             },
             "title": "Artifacts",
             "type": "array"
+          },
+          "shared_folders": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Shared Folders"
           }
         },
         "required": [
@@ -8441,6 +8504,102 @@
           }
         },
         "title": "ArtifactSetParams",
+        "type": "object"
+      },
+      "ArtifactShareFolderParams": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Category"
+          },
+          "shared": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Shared"
+          }
+        },
+        "title": "ArtifactShareFolderParams",
+        "type": "object"
+      },
+      "ArtifactShareParams": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "shared": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Shared"
+          }
+        },
+        "title": "ArtifactShareParams",
+        "type": "object"
+      },
+      "ArtifactSharedFoldersPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "shared_folders": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Shared Folders",
+            "type": "array"
+          }
+        },
+        "required": [
+          "shared_folders"
+        ],
+        "title": "ArtifactSharedFoldersPayload",
+        "type": "object"
+      },
+      "ArtifactSharedFoldersResult": {
+        "additionalProperties": false,
+        "properties": {
+          "shared_folders": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Shared Folders",
+            "type": "array"
+          }
+        },
+        "required": [
+          "shared_folders"
+        ],
+        "title": "ArtifactSharedFoldersResult",
         "type": "object"
       },
       "AttachedImageResult": {
@@ -55815,6 +55974,18 @@
           "name": "payload",
           "schema": {
             "$ref": "#/components/schemas/ArtifactCommentChangedPayload"
+          }
+        }
+      ]
+    },
+    {
+      "name": "artifact.shared_folders.changed",
+      "summary": "The set of shared artifact folders changed.",
+      "params": [
+        {
+          "name": "payload",
+          "schema": {
+            "$ref": "#/components/schemas/ArtifactSharedFoldersPayload"
           }
         }
       ]
