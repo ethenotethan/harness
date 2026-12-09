@@ -853,6 +853,78 @@
       }
     },
     {
+      "name": "commitments.capture",
+      "summary": "Infer an editable commitment from an actionable prompt, or reuse an existing commitment.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/CommitmentCaptureParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/CommitmentItemResult"
+        }
+      }
+    },
+    {
+      "name": "commitments.history",
+      "summary": "Immutable revision history for a durable commitment.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/CommitmentIDParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/CommitmentHistoryResult"
+        }
+      }
+    },
+    {
+      "name": "commitments.list",
+      "summary": "Durable commitments and deduplicated due reminders for this profile.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/Params"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/CommitmentListResult"
+        }
+      }
+    },
+    {
+      "name": "commitments.update",
+      "summary": "Revision-fenced commitment edits; evidence is required to close.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/CommitmentUpdateParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/CommitmentItemResult"
+        }
+      }
+    },
+    {
       "name": "complete.path",
       "summary": "Path / @-reference completions for the composer (files, folders, profiles, plugin providers).",
       "params": [
@@ -15112,6 +15184,143 @@
           }
         },
         "title": "CommandsCatalogResult",
+        "type": "object"
+      },
+      "CommitmentCaptureParams": {
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "text"
+        ],
+        "title": "CommitmentCaptureParams",
+        "type": "object"
+      },
+      "CommitmentHistoryResult": {
+        "additionalProperties": false,
+        "properties": {
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/OpenModel"
+            },
+            "title": "History",
+            "type": "array"
+          }
+        },
+        "required": [
+          "history"
+        ],
+        "title": "CommitmentHistoryResult",
+        "type": "object"
+      },
+      "CommitmentIDParams": {
+        "additionalProperties": false,
+        "properties": {
+          "commitment_id": {
+            "title": "Commitment Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "commitment_id"
+        ],
+        "title": "CommitmentIDParams",
+        "type": "object"
+      },
+      "CommitmentItemResult": {
+        "additionalProperties": false,
+        "properties": {
+          "commitment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OpenModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "commitment"
+        ],
+        "title": "CommitmentItemResult",
+        "type": "object"
+      },
+      "CommitmentListResult": {
+        "additionalProperties": false,
+        "properties": {
+          "supported": {
+            "title": "Supported",
+            "type": "boolean"
+          },
+          "commitments": {
+            "items": {
+              "$ref": "#/components/schemas/OpenModel"
+            },
+            "title": "Commitments",
+            "type": "array"
+          },
+          "reminders": {
+            "items": {
+              "$ref": "#/components/schemas/OpenModel"
+            },
+            "title": "Reminders",
+            "type": "array"
+          }
+        },
+        "required": [
+          "supported",
+          "commitments",
+          "reminders"
+        ],
+        "title": "CommitmentListResult",
+        "type": "object"
+      },
+      "CommitmentUpdateParams": {
+        "additionalProperties": false,
+        "properties": {
+          "commitment_id": {
+            "title": "Commitment Id",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "changes": {
+            "additionalProperties": true,
+            "title": "Changes",
+            "type": "object"
+          }
+        },
+        "required": [
+          "commitment_id",
+          "revision",
+          "changes"
+        ],
+        "title": "CommitmentUpdateParams",
         "type": "object"
       },
       "CompletePathParams": {

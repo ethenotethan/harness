@@ -1218,3 +1218,41 @@ class LearningChangedPayload(Payload):
 
 
 event("learning.changed", LearningChangedPayload, doc="A course, deck, progress record or attempt changed.")
+
+
+class CommitmentCaptureParams(SessionParams):
+    text: str
+
+
+class CommitmentUpdateParams(Params):
+    commitment_id: str
+    revision: int
+    changes: dict[str, JsonValue]
+
+
+class CommitmentIDParams(Params):
+    commitment_id: str
+
+
+class CommitmentListResult(Result):
+    supported: bool
+    commitments: list[OpenModel]
+    reminders: list[OpenModel]
+
+
+class CommitmentItemResult(Result):
+    commitment: OpenModel | None
+
+
+class CommitmentHistoryResult(Result):
+    history: list[OpenModel]
+
+
+method("commitments.list", params=Params, result=CommitmentListResult,
+       doc="Durable commitments and deduplicated due reminders for this profile.")
+method("commitments.capture", params=CommitmentCaptureParams, result=CommitmentItemResult,
+       doc="Infer an editable commitment from an actionable prompt, or reuse an existing commitment.")
+method("commitments.update", params=CommitmentUpdateParams, result=CommitmentItemResult,
+       doc="Revision-fenced commitment edits; evidence is required to close.")
+method("commitments.history", params=CommitmentIDParams, result=CommitmentHistoryResult,
+       doc="Immutable revision history for a durable commitment.")

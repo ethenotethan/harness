@@ -2527,6 +2527,30 @@ export interface ForumThreadSessionResult {
   profile: string
   messages: OpenModel[]
 }
+export interface CommitmentListResult {
+  supported: boolean
+  commitments: OpenModel[]
+  reminders: OpenModel[]
+}
+export interface CommitmentCaptureParams {
+  session_id: string
+  profile?: string | null
+  text: string
+}
+export interface CommitmentItemResult {
+  commitment: OpenModel | null
+}
+export interface CommitmentUpdateParams {
+  commitment_id: string
+  revision: number
+  changes: Record<string, unknown>
+}
+export interface CommitmentIDParams {
+  commitment_id: string
+}
+export interface CommitmentHistoryResult {
+  history: OpenModel[]
+}
 export interface I18nLanguagesResult {
   languages: LanguageOption[]
 }
@@ -6827,6 +6851,14 @@ export interface RpcMethods {
   'command.resolve': { params: CommandResolveParams; result: CommandResolveResult }
   /** Categorized slash metadata (registry, quick, plugin, skill) for completion menus. */
   'commands.catalog': { params: CommandsCatalogParams; result: CommandsCatalogResult }
+  /** Infer an editable commitment from an actionable prompt, or reuse an existing commitment. */
+  'commitments.capture': { params: CommitmentCaptureParams; result: CommitmentItemResult }
+  /** Immutable revision history for a durable commitment. */
+  'commitments.history': { params: CommitmentIDParams; result: CommitmentHistoryResult }
+  /** Durable commitments and deduplicated due reminders for this profile. */
+  'commitments.list': { params: Params; result: CommitmentListResult }
+  /** Revision-fenced commitment edits; evidence is required to close. */
+  'commitments.update': { params: CommitmentUpdateParams; result: CommitmentItemResult }
   /** Path / @-reference completions for the composer (files, folders, profiles, plugin providers). */
   'complete.path': { params: CompletePathParams; result: CompletionItemsResult }
   /** Ranked slash-command / skill completions for a ``/`` token. */
@@ -7479,6 +7511,10 @@ export const RPC_METHODS = [
   'command.dispatch',
   'command.resolve',
   'commands.catalog',
+  'commitments.capture',
+  'commitments.history',
+  'commitments.list',
+  'commitments.update',
   'complete.path',
   'complete.slash',
   'config.get',
