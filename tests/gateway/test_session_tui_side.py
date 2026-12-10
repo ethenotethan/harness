@@ -6,6 +6,7 @@ canonical owner answered ``unknown_method``, so Ink refused both commands on the
 """
 import asyncio
 import json
+import sqlite3
 
 import pytest
 
@@ -13,7 +14,7 @@ from tests.gateway.test_session_busy_controls import admissions, owner, settled
 from tests.gateway.fixtures.local_recovery_probe import rpc, websocket
 
 
-async def call_and_await_event(ws, method, event_type, **params):
+async def call_and_await_event(ws, method, event_type, *, on_ack=None, **params):
     """``method``'s reply plus the ``event_type`` frame naming its task, read off one socket (the
     shared ``rpc`` helper drops every frame that is not its reply)."""
     await ws.send(json.dumps({'jsonrpc': '2.0', 'id': method, 'method': method, 'params': params}))
@@ -25,6 +26,8 @@ async def call_and_await_event(ws, method, event_type, **params):
                 reply = frame
                 if 'error' in reply:
                     return reply, None
+                if on_ack is not None:
+                    await on_ack(reply['result'])
             elif frame.get('method') == 'event' and frame['params'].get('type') == event_type:
                 events.append(frame['params'])
             task = (reply or {}).get('result', {}).get('task_id')
@@ -33,20 +36,32 @@ async def call_and_await_event(ws, method, event_type, **params):
                 return reply, done[0]
 
 
-@pytest.mark.platforms("linux")
 def test_background_prompt_runs_a_detached_agent_and_reports_on_the_session(tmp_path):
     with owner(tmp_path) as (home, peer, desc):
         async def probe():
             async with websocket(home, desc) as ws:
                 # A lazy session: no turn has run, so there is no resident agent to copy.
                 sid = (await rpc(ws, 'session.create', request_id='bg', source='tui', toolsets=[]))['result']['session_id']
+
+                async def on_ack(result):
+                    # The model cannot finish yet. The child and its edge must already exist at ack.
+                    assert await asyncio.to_thread(peer.blocked.wait, 15)
+                    try:
+                        with sqlite3.connect(f'file:{home / "state.db"}?mode=ro', uri=True) as db:
+                            assert db.execute('SELECT parent_session_id, session_key FROM sessions WHERE id=?',
+                                              (result['child_session_id'],)).fetchone() == (sid, None)
+                    finally:
+                        peer.release.set()
+
                 reply, event = await call_and_await_event(ws, 'prompt.background', 'background.complete',
-                                                          session_id=sid, text='BG_TASK')
+                                                          on_ack=on_ack, session_id=sid, text='BLOCK_REDIRECT')
                 task = reply.get('result', {}).get('task_id', '')
                 assert task.startswith('bg_'), reply
-                assert event['session_id'] == sid
-                assert event['payload'] == {'task_id': task, 'text': 'CONTROL_ACK'}, event
-                assert any('BG_TASK' in json.dumps(r['messages']) for r in peer.requests)
+                link = {'parent_session_id': sid, 'child_session_id': task}
+                assert reply['result'] == {'task_id': task, **link}
+                assert event is not None and event['session_id'] == sid
+                assert event['payload'] == {'task_id': task, 'text': 'CONTROL_ACK', **link}, event
+                assert any('BLOCK_REDIRECT' in json.dumps(r['messages']) for r in peer.requests)
                 for params, reason in [({'session_id': sid, 'text': '  '}, 'invalid_params'),
                                        ({'session_id': sid, 'text': 'x', 'profile': 'foreign'}, 'profile_mismatch')]:
                     denied = await rpc(ws, 'prompt.background', **params)
@@ -55,6 +70,14 @@ def test_background_prompt_runs_a_detached_agent_and_reports_on_the_session(tmp_
                 assert not admissions(home)
                 resumed = (await rpc(ws, 'session.resume', session_id=sid))['result']
                 assert not resumed['messages'], resumed['messages']
+            # A fresh authenticated connection can open the stored child directly,
+            # even if it never subscribed to the parent's completion event.
+            async with websocket(home, desc) as ws:
+                child = await rpc(ws, 'session.resume', session_id=task)
+                assert 'result' in child, child
+                assert child['result']['stored_session_id'] == task
+                assert any(row['content'] == 'CONTROL_ACK' for row in child['result']['messages'])
+
         asyncio.run(probe())
 
 

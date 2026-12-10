@@ -4256,7 +4256,7 @@
     },
     {
       "name": "prompt.background",
-      "summary": "Run a task on a fresh agent in the background; the answer arrives as background.complete.",
+      "summary": "Persist a child session, then run a fresh agent; the answer arrives as background.complete.",
       "params": [
         {
           "name": "params",
@@ -4268,7 +4268,7 @@
       "result": {
         "name": "result",
         "schema": {
-          "$ref": "#/components/schemas/TaskIdResult"
+          "$ref": "#/components/schemas/BackgroundTaskResult"
         }
       }
     },
@@ -8650,6 +8650,31 @@
         "title": "AttachedImageResult",
         "type": "object"
       },
+      "AttachedRunLink": {
+        "additionalProperties": true,
+        "description": "Durable locator for an async delegate_task worker (not a live status snapshot).",
+        "properties": {
+          "task_index": {
+            "title": "Task Index",
+            "type": "integer"
+          },
+          "subagent_id": {
+            "title": "Subagent Id",
+            "type": "string"
+          },
+          "child_session_id": {
+            "title": "Child Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_index",
+          "subagent_id",
+          "child_session_id"
+        ],
+        "title": "AttachedRunLink",
+        "type": "object"
+      },
       "AutoContinue": {
         "additionalProperties": false,
         "description": "A crash-interrupted turn was scheduled to continue right after this resume.",
@@ -8678,6 +8703,60 @@
         ],
         "title": "AutoReloadCardKind",
         "type": "string"
+      },
+      "BackgroundCompletePayload": {
+        "additionalProperties": false,
+        "properties": {
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "parent_session_id": {
+            "title": "Parent Session Id",
+            "type": "string"
+          },
+          "child_session_id": {
+            "title": "Child Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "text",
+          "parent_session_id",
+          "child_session_id"
+        ],
+        "title": "BackgroundCompletePayload",
+        "type": "object"
+      },
+      "BackgroundTaskResult": {
+        "additionalProperties": false,
+        "description": "Stored IDs, not the parent viewer's runtime ID. The child owns its own transcript.",
+        "properties": {
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          },
+          "parent_session_id": {
+            "title": "Parent Session Id",
+            "type": "string"
+          },
+          "child_session_id": {
+            "title": "Child Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "parent_session_id",
+          "child_session_id"
+        ],
+        "title": "BackgroundTaskResult",
+        "type": "object"
       },
       "BatteryCategory": {
         "description": "``agent/battery.py::battery_category`` colour bucket.",
@@ -51460,6 +51539,33 @@
             ],
             "default": null,
             "title": "Reasoning"
+          },
+          "parent_turn_row_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Parent Turn Row Id"
+          },
+          "attached_runs": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AttachedRunLink"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Attached Runs"
           }
         },
         "required": [
@@ -56030,12 +56136,12 @@
     },
     {
       "name": "background.complete",
-      "summary": "A /background side agent finished.",
+      "summary": "A /background side agent finished; text is the terminal summary, and child_session_id opens its transcript.",
       "params": [
         {
           "name": "payload",
           "schema": {
-            "$ref": "#/components/schemas/SideAgentCompletePayload"
+            "$ref": "#/components/schemas/BackgroundCompletePayload"
           }
         }
       ]

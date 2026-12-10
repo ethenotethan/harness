@@ -294,6 +294,29 @@ def _remember_tool_call_args(tool_calls: list, tool_call_args: dict) -> None:
             tool_call_args[tc_id] = (fn["name"], args)
 
 
+def _delegated_transcript_links(content: object) -> list[dict]:
+    """Project only child locators, not the model-facing tool result or its local paths."""
+    import json
+
+    if not isinstance(content, str):
+        return []
+    try:
+        result = json.loads(content)
+    except (ValueError, RecursionError):
+        return []
+    if not isinstance(result, dict) or result.get("status") != "dispatched":
+        return []
+    links = result.get("child_sessions")
+    if not isinstance(links, list):
+        return []
+    return [
+        {key: link[key] for key in ("task_index", "subagent_id", "child_session_id")}
+        for link in links if isinstance(link, dict)
+        and type(link.get("task_index")) is int and link["task_index"] >= 0
+        and all(isinstance(link.get(key), str) and link[key] for key in ("subagent_id", "child_session_id"))
+    ]
+
+
 def _history_to_messages(history: list[dict], *, profile_home=None, image_urls: bool = True) -> list[dict]:
     """``image_urls=False`` is the ``inline_images=false`` projection (#116511): image parts render ``[image]``
     so a remote client's history read stays kilobytes instead of re-transmitting every stored attachment."""
@@ -301,6 +324,7 @@ def _history_to_messages(history: list[dict], *, profile_home=None, image_urls: 
 
     messages = []
     tool_call_args = {}
+    parent_turn_row_id = None
     for m in history:
         if not isinstance(m, dict):
             continue
@@ -310,11 +334,14 @@ def _history_to_messages(history: list[dict], *, profile_home=None, image_urls: 
         role = m.get("role")
         if role not in _HISTORY_ROLES:
             continue
+
         if role == "assistant" and m.get("tool_calls"):
             _remember_tool_call_args(m["tool_calls"], tool_call_args)
         # display_kind="hidden": model-facing scaffolding the "[System:" sniff does not catch (a held
         # turn's commentary too: its tool rows still render, labelled from the calls read above).
         if m.get("display_kind") == "hidden":
+            if role == "user":  # a hidden authored turn must not inherit an older visible prompt
+                parent_turn_row_id = None
             continue
         content_text = _user_image_display_text(m.get("content")) if role == "user" else None
         if content_text is None:
@@ -333,19 +360,26 @@ def _history_to_messages(history: list[dict], *, profile_home=None, image_urls: 
             args = tc_args or {}
             # `context` is an 80-char preview; ship args so a full-call renderer isn't truncated.
             labels = _bridged_tool_labels(name, args)
+            links = _delegated_transcript_links(m.get("content")) if name == "delegate_task" else []
             messages.append({"role": "tool", "name": name, "context": _tool_ctx(name, args),
                              # Edit cards need the original result; other tool outputs
                              # remain omitted from this compact display projection.
                              **({"content": m.get("content")} if name in {"write_file", "patch", "skill_manage"} else {}),
                              **{key: m[key] for key in ("tool_call_id", "timestamp", "display_metadata")
                                 if m.get(key) is not None},
-                             **({"args": args} if args else {}), **({"labels": labels} if labels else {})})
+                             **({"args": args} if args else {}), **({"labels": labels} if labels else {}),
+                             **({"attached_runs": links, "parent_turn_row_id": parent_turn_row_id}
+                                if links and parent_turn_row_id is not None else {})})
             continue
         # Assistant detail sidecars can carry the only visible reply or reasoning after resume/reload.
         has_assistant_detail = role == "assistant" and any(m.get(key) for key in _HISTORY_ASSISTANT_DETAIL_KEYS)
         if not content_text.strip() and not has_assistant_detail:
+            if role == "user" and m.get("display_kind") != STEER_DISPLAY_KIND:
+                parent_turn_row_id = None
             continue
         msg = {"role": role, "text": content_text}
+        if role == "user" and m.get("display_kind") != STEER_DISPLAY_KIND:
+            parent_turn_row_id = m.get("_row_id")
         # Authoring time (Unix seconds) for display.timestamps; display-only.
         # Display-only: never fed back into model context. See #41531.
         ts = m.get("timestamp")

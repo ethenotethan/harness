@@ -1,8 +1,9 @@
 """Ink's ``/bg`` (``prompt.background``) and ``/btw`` (``prompt.btw``) on the shared owner.
 
-Each verb replies ``{task_id}`` at once and the answer lands later on the parent session's event
+Each verb replies before model execution finishes and the answer lands later on the parent session's event
 stream as ``background.complete`` ``{task_id, text}`` / ``btw.complete`` ``{task_id, question,
 text}`` (``error: <exc>`` on failure) — the sidecar's contract (``tui_gateway/methods_prompt.py``).
+Background replies and events also carry the stored parent and child session IDs.
 The side agent is detached: never an admission, never a FIFO turn, never a row in the parent
 transcript. It runs on a daemon thread
 under the owning profile's scope and the session's frozen launch policy (cwd, terminal, model
@@ -12,6 +13,7 @@ from functools import partial
 import asyncio
 import contextlib
 import logging
+import sqlite3
 import threading
 import uuid
 
@@ -49,7 +51,8 @@ def _admit(connection, ref, params, prefix, required='text', optional=()):
     policy = policy_for_source(authority.runner, live.source)
     if policy is None:
         raise RuntimeStoreError('permission_denied')
-    return live, policy, text, f'{prefix}_{uuid.uuid4().hex[:6]}'
+    token = uuid.uuid4().hex
+    return live, policy, text, f'{prefix}_{token if prefix == "bg" else token[:6]}'
 
 
 @contextlib.contextmanager
@@ -120,7 +123,28 @@ def _abandoned(holder):
     return bool(abandoned and abandoned())
 
 
-def _spawn(authority, ref, task_id, event_type, body, extra=None, holder=None):
+def create_background_session(db, parent_id, child_id):
+    """Commit an independent transcript before acknowledging a background launch."""
+    if db is None:
+        raise RuntimeStoreError('storage_unavailable')
+    parent_id = db.get_compression_tip(parent_id)
+    parent = db.get_session(parent_id) if parent_id else None
+    if parent is None:
+        raise RuntimeStoreError('not_found')
+    try:
+        # An explicit fork, not a continuation: a later compression of the parent must
+        # not adopt this transcript or inherit its routing identity. No history is copied.
+        db.create_session(child_id, source='background', parent_session_id=parent_id,
+                          model_config={'_branched_from': parent_id},
+                          user_id=parent.get('user_id'), profile_name=parent.get('profile_name'))
+    except sqlite3.IntegrityError:
+        if db.get_session(parent_id) is None:  # deleted between read and insert
+            raise RuntimeStoreError('not_found') from None
+        raise
+    return {'parent_session_id': parent_id, 'child_session_id': child_id}
+
+
+def _spawn(authority, ref, task_id, event_type, body, extra=None, holder=None, *, link=None):
     """Run ``body()`` on a daemon thread; publish its text (or ``error: <exc>``) on the session.
 
     The thread is owner work until it unwinds: the authority's ``_side_agents`` ledger is counted by
@@ -128,7 +152,7 @@ def _spawn(authority, ref, task_id, event_type, body, extra=None, holder=None):
     (``session_runtime_workers.uncounted_runtime_work``), and profile retirement interrupts
     ``holder[0]`` (the side agent, once built) and joins the thread."""
     from gateway.session_runtime_workers import persist_work_count
-    extra = extra or {}
+    extra = {**(extra or {}), **(link or {})}
     ledger = getattr(authority, '_side_agents', None)
     if ledger is None:
         ledger = authority._side_agents = {}
@@ -168,13 +192,17 @@ def _spawn(authority, ref, task_id, event_type, body, extra=None, holder=None):
         ledger.pop(thread, None)
         raise
     persist_work_count(authority)
-    return {'task_id': task_id}
+    return {'task_id': task_id, **(link or {})}
 
 
 async def background(connection, ref, params):
     """``/bg <prompt>``: a fresh agent on the session's route runs the prompt to completion."""
     live, policy, text, task_id = _admit(connection, ref, params, 'bg')
     authority = connection.authority
+    from gateway.session_local_recovery import transcript_target
+    target = transcript_target(authority, ref)
+    link = await asyncio.to_thread(create_background_session, authority.db, target, task_id)
+    authority._require_admission_open()
     holder = [None]
 
     def body():
@@ -189,7 +217,7 @@ async def background(connection, ref, params):
                     agent.close()
         return _final_response_text(result)
 
-    return _spawn(authority, ref, task_id, 'background.complete', body, holder=holder)
+    return _spawn(authority, ref, task_id, 'background.complete', body, holder=holder, link=link)
 
 
 async def btw(connection, ref, params):

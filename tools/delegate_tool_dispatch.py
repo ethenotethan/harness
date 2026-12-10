@@ -373,6 +373,14 @@ def _dispatched_payload(batch: _Batch, units: list[tuple[_Batch, str]]) -> dict:
     if any(isinstance(s, str) and s for s in sids):
         payload["subagent_ids"] = sids
         payload["control_hint"] = _BACKGROUND_NOTES["control_hint"]
+    # Preserve the worker-to-transcript join on the existing per-call tool row.
+    # Only admitted units belong here (not refused tasks or inline fallbacks).
+    payload["child_sessions"] = [
+        {"task_index": i, "subagent_id": subagent_id, "child_session_id": child_id}
+        for unit, _ in units for i, _, child in unit.children
+        if isinstance(subagent_id := getattr(child, "_subagent_id", None), str) and subagent_id
+        and isinstance(child_id := getattr(child, "session_id", None), str) and child_id
+    ]
     if batch.refused:
         payload["refused"] = batch.refused
     if batch.live_paths:

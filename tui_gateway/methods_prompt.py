@@ -1223,10 +1223,26 @@ def _(rid, params: dict) -> dict:
     if err:
         return err
 
+    from gateway.session_tui_side import create_background_session
+    from tui_gateway import server as _server
+    parent_agent = session["agent"]
+    parent_key = getattr(parent_agent, "session_id", None) or session.get("session_key")
+    parent_db = getattr(parent_agent, "_session_db", None)
+    try:
+        # Draft sessions have no row until their first real activity. A background
+        # launch is real activity, but must not append anything to the draft history.
+        with contextlib.nullcontext(parent_db) if parent_db is not None else _server._session_db(session) as db:
+            if db is not None and parent_key == session.get("session_key") and not db.get_session(parent_key):
+                _server._ensure_session_db_row(session)
+            link = create_background_session(db, parent_key, task_id)
+    except Exception:
+        logger.warning("Could not persist background session for %s", parent, exc_info=True)
+        return _err(rid, 5000, "could not persist background session")
+
     def body():
         from run_agent import AIAgent
-        kwargs = _background_agent_kwargs(session["agent"], task_id)
-        with _side_agent_session_db(kwargs.get("session_db")) as session_db:
+        kwargs = _background_agent_kwargs(parent_agent, task_id)
+        with _side_agent_session_db(db) as session_db:
             agent = AIAgent(**{**kwargs, "session_db": session_db})
             try:
                 result = agent.run_conversation(user_message=text, task_id=task_id)
@@ -1238,7 +1254,7 @@ def _(rid, params: dict) -> dict:
                     agent.close()
         return _final_response_text(result)
 
-    return _spawn_side_agent(rid, session, task_id, parent, "background.complete", body)
+    return _spawn_side_agent(rid, session, task_id, parent, "background.complete", body, link=link)
 
 
 @method("prompt.btw")
@@ -1470,11 +1486,11 @@ def _validated_preview_cwd(cwd: str) -> str:
 
 
 def _spawn_side_agent(
-    rid, session, task_id, parent, event, body, *, cwd="", extra=None, cleanup=None):
+    rid, session, task_id, parent, event, body, *, cwd="", extra=None, cleanup=None, link=None):
     """Run ``body()`` on a daemon thread under the session's profile home (the ContextVar
     doesn't propagate across threads) and cwd; its text — or ``error: <exc>`` — lands on
     ``parent`` as ``event`` with ``task_id`` (+ ``extra``).  Replies ``{task_id}``."""
-    extra = extra or {}
+    extra = {**(extra or {}), **(link or {})}
 
     def run():
         # ``parent`` is the caller's live sid (``_sess`` admitted it): bind it as the UI owner so
@@ -1502,7 +1518,7 @@ def _spawn_side_agent(
 
     if _start_session_work(run, name=f"side-agent-{task_id}") is None:
         return _err(rid, 5035, "backend is retiring; reconnect to continue")
-    return _ok(rid, {"task_id": task_id})
+    return _ok(rid, {"task_id": task_id, **(link or {})})
 
 
 def _side_agent_args(rid, params, prefix):
@@ -1513,7 +1529,8 @@ def _side_agent_args(rid, params, prefix):
     text, parent = params.get("text", ""), params.get("session_id", "")
     if not text:
         return None, None, None, None, _err(rid, 4012, "text required")
-    return session, text, parent, f"{prefix}_{uuid.uuid4().hex[:6]}", None
+    token = uuid.uuid4().hex
+    return session, text, parent, f"{prefix}_{token if prefix == 'bg' else token[:6]}", None
 
 
 _PREVIEW_RESTART_RULES = (
