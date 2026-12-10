@@ -75,6 +75,8 @@ def _advance_or_drop_recurring(_sched, due_jobs: list) -> list:
 def _pre_dispatch_housekeeping(_sched, headless: bool) -> None:
     """Admission reconcile, legacy upgrade drain and dead-owner reap, run under the tick lock
     before due jobs are read."""
+    from tui_gateway.commitment_tick import sweep_profile_commitments
+    sweep_profile_commitments()
     from cron.scheduler_authority import reconcile_pending
     if headless:
         reconcile_pending(allow_connect=False)

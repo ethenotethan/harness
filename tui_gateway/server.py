@@ -2203,7 +2203,7 @@ from . import (
     methods_shared_metrics as _methods_shared_metrics, methods_plugin_catalog as _methods_plugin_catalog,
     # Fork (harness): Portal-facing handlers (wiki, feed, files, push, artifacts), the learning
     # library, per-service architecture models and service logs/deployments.
-    methods_harness as _methods_harness, methods_learning as _methods_learning,
+    methods_commitments as _methods_commitments, methods_harness as _methods_harness, methods_learning as _methods_learning,
     methods_architecture as _methods_architecture, methods_service as _methods_service,
     methods_forum as _methods_forum)
 
@@ -2219,7 +2219,7 @@ for _m in (
     _methods_session_control, _methods_subagents, _methods_vault, _methods_free_tier, _methods_connectors,
     _methods_connectors_account, _methods_display, _methods_display_watch, _methods_onboarding,
     _methods_i18n, _methods_machine, _methods_shared_metrics, _methods_plugin_catalog,
-    _methods_harness, _methods_learning, _methods_architecture, _methods_service, _methods_forum,
+    _methods_commitments, _methods_harness, _methods_learning, _methods_architecture, _methods_service, _methods_forum,
 ):
     _m.register(sys.modules[__name__])
 del _m

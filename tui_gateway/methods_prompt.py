@@ -623,7 +623,7 @@ def _reopen_if_finalized(db, session_id: str) -> None:
         db.reopen_session(session_id)
 
 
-def _persist_session_row_for_submit(rid, session, text=None, display_kind=None):
+def _persist_session_row_for_submit(rid, session, text=None, display_kind=None, *, capture_commitment=False, persist_user=True):
     """Lazily persist the DB row now that the user sent a message (a branch becomes real
     here), then the message itself (#111868: a freeze during the first build must leave a
     resumable transcript); the error reply is the only user-visible signal (desktop maps it to a toast)."""
@@ -637,13 +637,19 @@ def _persist_session_row_for_submit(rid, session, text=None, display_kind=None):
                 f"{failure.action} Then send your message again.",
                 data=_storage_error_data(failure, _db_error))
         else:
-            _persist_branch_seed(session)
+            if persist_user:
+                _persist_branch_seed(session)
             # The first real turn reopens a finalized row (#85303): resume is read-only, so
             # an ended_at set at mount time is cleared HERE, before the turn's first write.
             with _session_db(session) as db:
                 if db is not None:
                     _reopen_if_finalized(db, str(session.get("session_key") or ""))
-            _persist_submit_user_row(session, text, display_kind)
+            if persist_user:
+                _persist_submit_user_row(session, text, display_kind)
+            if capture_commitment:
+                from tui_gateway.commitments import CommitmentStore
+                home = session.get("profile_home") or get_hermes_home()
+                CommitmentStore(home).capture(session["session_key"], text)
             return None
     except Exception as exc:
         failure = describe_storage_failure(exc)
@@ -936,6 +942,11 @@ def _(rid, params: dict) -> dict:
     if err is not None:
         return err
     if turn_isolation:
+        # The compute child owns its user transcript row. Persist only the source
+        # and contract before admitting work; never duplicate its user message.
+        if (err := _persist_session_row_for_submit(
+                rid, session, text, display_kind, capture_commitment=not chat_mode, persist_user=False)) is not None:
+            return err
         if turn_author:
             logger.debug("isolated compute turns carry no author yet; the turn from %s runs unattributed",
                          turn_author.get("id"))
@@ -969,7 +980,7 @@ def _(rid, params: dict) -> dict:
         logger.warning(
             "compute-host dispatch failed for session %s; falling back inline: %s", sid,
             isolated_response["error"].get("message", "unknown error"))
-    if (err := _persist_session_row_for_submit(rid, session, text, display_kind)) is not None:
+    if (err := _persist_session_row_for_submit(rid, session, text, display_kind, capture_commitment=not chat_mode)) is not None:
         return err
     # Capture before starting the worker: it consumes the staging dict and may finish before the RPC returns.
     staged_user = session.get("_submit_user_row") or {}
