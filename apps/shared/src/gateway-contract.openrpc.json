@@ -8650,6 +8650,31 @@
         "title": "AttachedImageResult",
         "type": "object"
       },
+      "AttachedRunLink": {
+        "additionalProperties": true,
+        "description": "Durable locator for an async delegate_task worker (not a live status snapshot).",
+        "properties": {
+          "task_index": {
+            "title": "Task Index",
+            "type": "integer"
+          },
+          "subagent_id": {
+            "title": "Subagent Id",
+            "type": "string"
+          },
+          "child_session_id": {
+            "title": "Child Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_index",
+          "subagent_id",
+          "child_session_id"
+        ],
+        "title": "AttachedRunLink",
+        "type": "object"
+      },
       "AutoContinue": {
         "additionalProperties": false,
         "description": "A crash-interrupted turn was scheduled to continue right after this resume.",
@@ -51514,6 +51539,33 @@
             ],
             "default": null,
             "title": "Reasoning"
+          },
+          "parent_turn_row_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Parent Turn Row Id"
+          },
+          "attached_runs": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AttachedRunLink"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Attached Runs"
           }
         },
         "required": [

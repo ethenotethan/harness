@@ -3787,6 +3787,8 @@ export interface TranscriptMessage {
   args?: Record<string, unknown> | null
   labels?: ToolLabel[] | null
   reasoning?: string | null
+  parent_turn_row_id?: number | null
+  attached_runs?: AttachedRunLink[] | null
   [key: string]: unknown
 }
 /** ``tools.tool_labels.ToolLabel`` — what one call executed through the tool_search bridge is, in words. Clients render ``text`` (or ``app``/``action`` in their own columns) and never parse the tool name themselves. */
@@ -3801,6 +3803,13 @@ export interface ToolLabel {
 }
 /** Which surface one inner call of a bridged ``tool_call`` runs on. */
 export type ToolLabelKind = 'connector' | 'mcp' | 'tool'
+/** Durable locator for an async delegate_task worker (not a live status snapshot). */
+export interface AttachedRunLink {
+  task_index: number
+  subagent_id: string
+  child_session_id: string
+  [key: string]: unknown
+}
 export interface SessionBranchStoredParams {
   profile?: string | null
   parent_session_id: string
