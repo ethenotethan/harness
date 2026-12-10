@@ -604,7 +604,15 @@ class SideAgentCompletePayload(Payload):
     question: str | None = None
 
 
-event("background.complete", SideAgentCompletePayload, doc="A /background side agent finished.")
+class BackgroundCompletePayload(Payload):
+    task_id: str
+    text: str
+    parent_session_id: str
+    child_session_id: str
+
+
+event("background.complete", BackgroundCompletePayload,
+      doc="A /background side agent finished; text is the terminal summary, and child_session_id opens its transcript.")
 event("btw.complete", SideAgentCompletePayload, doc="A /btw side question was answered.")
 event("preview.restart.complete", SideAgentCompletePayload, doc="The hidden preview-restart agent finished.")
 

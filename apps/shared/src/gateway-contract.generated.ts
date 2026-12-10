@@ -3540,6 +3540,12 @@ export interface SideAgentParams {
   profile?: string | null
   text: string
 }
+/** Stored IDs, not the parent viewer's runtime ID. The child owns its own transcript. */
+export interface BackgroundTaskResult {
+  task_id: string
+  parent_session_id: string
+  child_session_id: string
+}
 /** The side agent runs detached; its answer lands on the parent session as an event carrying this ``task_id``. */
 export interface TaskIdResult {
   task_id: string
@@ -6562,6 +6568,12 @@ export interface BillingStepUpVerificationPayload {
   verification_url: string
   user_code: string
 }
+export interface BackgroundCompletePayload {
+  task_id: string
+  text: string
+  parent_session_id: string
+  child_session_id: string
+}
 /** ``methods_prompt._spawn_side_agent``: ``{task_id, **extra, text}``; btw adds ``question``. */
 export interface SideAgentCompletePayload {
   task_id: string
@@ -7229,8 +7241,8 @@ export interface RpcMethods {
   'projects.tree': { params: ProjectsTreeParams; result: ProjectsTreeResult }
   /** Patch a project's display fields; answers the refreshed project. */
   'projects.update': { params: ProjectsUpdateParams; result: ProjectResult }
-  /** Run a task on a fresh agent in the background; the answer arrives as background.complete. */
-  'prompt.background': { params: SideAgentParams; result: TaskIdResult }
+  /** Persist a child session, then run a fresh agent; the answer arrives as background.complete. */
+  'prompt.background': { params: SideAgentParams; result: BackgroundTaskResult }
   /** Side question over a snapshot of the live conversation; the answer arrives as btw.complete. */
   'prompt.btw': { params: SideAgentParams; result: TaskIdResult }
   /** Send a user turn to a live session; busy sessions queue / steer / redirect instead of refusing. */
@@ -8020,8 +8032,8 @@ export interface BackendGatewayEventMap {
   'artifact.changed': ArtifactChangedPayload
   /** A comment on an artifact was added, resolved, reopened or deleted. */
   'artifact.comment.changed': ArtifactCommentChangedPayload
-  /** A /background side agent finished. */
-  'background.complete': SideAgentCompletePayload
+  /** A /background side agent finished; text is the terminal summary, and child_session_id opens its transcript. */
+  'background.complete': BackgroundCompletePayload
   /** Device-flow URL + code for the billing scope step-up; the client opens the browser. */
   'billing.step_up.verification': BillingStepUpVerificationPayload
   /** A bot-relay outbox envelope is queued; drain it. */
