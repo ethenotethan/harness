@@ -119,6 +119,50 @@ def _cfgset_guarded(fn):
     return setter
 
 
+def _switch_idle_session_model(rid, sid, session, value, confirmed, parsed_flags):
+    explicit_provider = parsed_flags.explicit_provider.strip()
+
+    def apply():
+        with _session_profile_runtime_scope(session):
+            return _apply_model_switch(sid, session, value, confirm_expensive_model=confirmed,
+                                       parsed_flags=parsed_flags)
+
+    if explicit_provider:
+        # A cold explicit pick can bypass the default provider. Exclude pre-warming
+        # until the override is in place, or wait for an already-started build and
+        # switch its live agent; otherwise it can attach with a stale default snapshot.
+        with session.setdefault("agent_build_lock", threading.Lock()):
+            if session.get("agent") is None and not session.get("agent_build_started") \
+                    and session.get("agent_error") is None:
+                return apply(), None
+            ready = session.get("agent_ready")
+        if ready is not None and not ready.wait(timeout=30.0):
+            return None, _err(rid, 5032, AGENT_STILL_STARTING)
+
+    failed_ready = session.get("agent_ready")
+    failed = session.get("agent") is None and session.get("agent_error") is not None
+    if failed:
+        if failed_ready is None:
+            return None, _err(rid, 5032, session.get("agent_error") or "agent initialization failed")
+        if not failed_ready.wait(timeout=30.0):
+            return None, _err(rid, 5032, AGENT_STILL_STARTING)
+        failed = (session.get("agent") is None and session.get("agent_error") is not None
+                  and session.get("agent_ready") is failed_ready and failed_ready.is_set())
+    if session.get("agent") is None and not explicit_provider and not failed:
+        _start_agent_build(sid, session)
+        if init_err := _cfgset_await_agent(session, rid):
+            return None, init_err
+
+    result = apply()
+    if failed and not result.get("confirm_required"):
+        _restart_completed_failed_agent_build(sid, session, failed_ready)
+        if init_err := _cfgset_await_agent(session, rid):
+            return None, init_err
+        with _session_profile_runtime_scope(session):
+            _persist_live_session_runtime(session)
+    return result, None
+
+
 # ── per-key handlers
 
 @_cfgset_guarded
@@ -139,30 +183,9 @@ def _set_model(rid, params, key, value, session):
         # turn thread applies it (_apply_pending_model_switch).
         if session.get("running") or session.get("_compute_host_active"):
             return _stash_pending_model_switch(rid, key, value, session, confirmed, parsed_flags)
-        explicit_provider = parsed_flags.explicit_provider
-        failed_agent_init = session.get("agent") is None and session.get("agent_error") is not None
-        failed_ready = session.get("agent_ready") if failed_agent_init else None
-        if failed_agent_init:
-            if failed_ready is None:
-                return _err(rid, 5032, session.get("agent_error") or "agent initialization failed")
-            if not failed_ready.wait(timeout=30.0):
-                return _err(rid, 5032, AGENT_STILL_STARTING)
-        failed_agent_init = (
-            failed_agent_init and session.get("agent") is None and session.get("agent_error") is not None
-            and session.get("agent_ready") is failed_ready and failed_ready.is_set())
-        if session.get("agent") is None and not explicit_provider.strip() and not failed_agent_init:
-            _start_agent_build(sid, session)
-            if init_err := _cfgset_await_agent(session, rid):
-                return init_err
-        with _session_profile_runtime_scope(session):
-            result = _apply_model_switch(sid, session, value, confirm_expensive_model=confirmed,
-                                         parsed_flags=parsed_flags)
-        if failed_agent_init and not result.get("confirm_required"):
-            _restart_completed_failed_agent_build(sid, session, failed_ready)
-            if init_err := _cfgset_await_agent(session, rid):
-                return init_err
-            with _session_profile_runtime_scope(session):
-                _persist_live_session_runtime(session)
+        result, init_err = _switch_idle_session_model(rid, sid, session, value, confirmed, parsed_flags)
+        if init_err:
+            return init_err
     else:
         # --once keeps its specific 5001; other sessionless model sets 4001 so
         # --global cannot persist profile defaults before session.create (#106397:
