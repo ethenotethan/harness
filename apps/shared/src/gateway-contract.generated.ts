@@ -2531,6 +2531,23 @@ export interface CommitmentListResult {
   supported: boolean
   commitments: OpenModel[]
   reminders: OpenModel[]
+  progress_updates: CommitmentProgressUpdate[]
+}
+export interface CommitmentProgressUpdate {
+  commitment_id: string
+  source_session_id: string
+  update_id: string
+  text: string
+  created_at: number
+}
+export interface CommitmentProgressParams {
+  commitment_id: string
+  source_session_id: string
+  update_id: string
+  text: string
+}
+export interface CommitmentProgressResult {
+  progress_update: CommitmentProgressUpdate
 }
 export interface CommitmentCaptureParams {
   session_id: string
@@ -6855,8 +6872,10 @@ export interface RpcMethods {
   'commitments.capture': { params: CommitmentCaptureParams; result: CommitmentItemResult }
   /** Immutable revision history for a durable commitment. */
   'commitments.history': { params: CommitmentIDParams; result: CommitmentHistoryResult }
-  /** Durable commitments and deduplicated due reminders for this profile. */
+  /** Durable commitments, due reminders, and explicit progress updates for this profile. */
   'commitments.list': { params: Params; result: CommitmentListResult }
+  /** Publish a durable idempotent progress update to a commitment's exact private native source. */
+  'commitments.publish_progress': { params: CommitmentProgressParams; result: CommitmentProgressResult }
   /** Revision-fenced commitment edits; evidence is required to close. */
   'commitments.update': { params: CommitmentUpdateParams; result: CommitmentItemResult }
   /** Path / @-reference completions for the composer (files, folders, profiles, plugin providers). */
@@ -7514,6 +7533,7 @@ export const RPC_METHODS = [
   'commitments.capture',
   'commitments.history',
   'commitments.list',
+  'commitments.publish_progress',
   'commitments.update',
   'complete.path',
   'complete.slash',

@@ -890,7 +890,7 @@
     },
     {
       "name": "commitments.list",
-      "summary": "Durable commitments and deduplicated due reminders for this profile.",
+      "summary": "Durable commitments, due reminders, and explicit progress updates for this profile.",
       "params": [
         {
           "name": "params",
@@ -903,6 +903,24 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/CommitmentListResult"
+        }
+      }
+    },
+    {
+      "name": "commitments.publish_progress",
+      "summary": "Publish a durable idempotent progress update to a commitment's exact private native source.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/CommitmentProgressParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/CommitmentProgressResult"
         }
       }
     },
@@ -15288,14 +15306,114 @@
             },
             "title": "Reminders",
             "type": "array"
+          },
+          "progress_updates": {
+            "items": {
+              "$ref": "#/components/schemas/CommitmentProgressUpdate"
+            },
+            "title": "Progress Updates",
+            "type": "array"
           }
         },
         "required": [
           "supported",
           "commitments",
-          "reminders"
+          "reminders",
+          "progress_updates"
         ],
         "title": "CommitmentListResult",
+        "type": "object"
+      },
+      "CommitmentProgressParams": {
+        "additionalProperties": false,
+        "properties": {
+          "commitment_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Commitment Id",
+            "type": "string"
+          },
+          "source_session_id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Source Session Id",
+            "type": "string"
+          },
+          "update_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Update Id",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "commitment_id",
+          "source_session_id",
+          "update_id",
+          "text"
+        ],
+        "title": "CommitmentProgressParams",
+        "type": "object"
+      },
+      "CommitmentProgressResult": {
+        "additionalProperties": false,
+        "properties": {
+          "progress_update": {
+            "$ref": "#/components/schemas/CommitmentProgressUpdate"
+          }
+        },
+        "required": [
+          "progress_update"
+        ],
+        "title": "CommitmentProgressResult",
+        "type": "object"
+      },
+      "CommitmentProgressUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "commitment_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Commitment Id",
+            "type": "string"
+          },
+          "source_session_id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Source Session Id",
+            "type": "string"
+          },
+          "update_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Update Id",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "number"
+          }
+        },
+        "required": [
+          "commitment_id",
+          "source_session_id",
+          "update_id",
+          "text",
+          "created_at"
+        ],
+        "title": "CommitmentProgressUpdate",
         "type": "object"
       },
       "CommitmentUpdateParams": {

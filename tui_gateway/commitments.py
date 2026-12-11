@@ -37,6 +37,10 @@ class CommitmentStore:
                 CREATE TABLE IF NOT EXISTS commitment_reminders (
                     commitment_id TEXT NOT NULL, due REAL NOT NULL, created_at REAL NOT NULL,
                     PRIMARY KEY(commitment_id, due));
+                CREATE TABLE IF NOT EXISTS commitment_progress_updates (
+                    commitment_id TEXT NOT NULL, update_id TEXT NOT NULL,
+                    source_session_id TEXT NOT NULL, text TEXT NOT NULL, created_at REAL NOT NULL,
+                    PRIMARY KEY(commitment_id, update_id));
             """)
         self.path.chmod(0o600)
 
@@ -152,3 +156,30 @@ class CommitmentStore:
     def reminders(self):
         with self.connection() as db:
             return [dict(row) for row in db.execute("SELECT * FROM commitment_reminders ORDER BY created_at")]
+
+    def publish_progress(self, commitment_id, source_session_id, update_id, text):
+        for field, value, limit in (("commitment_id", commitment_id, 128),
+                                    ("source_session_id", source_session_id, 256),
+                                    ("update_id", update_id, 128), ("text", text, 4000)):
+            if not isinstance(value, str) or len(value) > limit or not value.strip():
+                raise ValueError(f"{field} must be nonblank and at most {limit} characters")
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            item = self._get(db, commitment_id)
+            if item["source_session_id"] != source_session_id:
+                raise ValueError("commitment source mismatch")
+            row = db.execute("SELECT * FROM commitment_progress_updates WHERE commitment_id=? AND update_id=?",
+                             (commitment_id, update_id)).fetchone()
+            if row is not None:
+                if row["text"] != text:
+                    raise ValueError("update_id already used with different text")
+                return dict(row)
+            occurrence = dict(commitment_id=commitment_id, update_id=update_id,
+                              source_session_id=source_session_id, text=text, created_at=time.time())
+            db.execute("INSERT INTO commitment_progress_updates VALUES "
+                       "(:commitment_id, :update_id, :source_session_id, :text, :created_at)", occurrence)
+            return occurrence
+
+    def progress_updates(self):
+        with self.connection() as db:
+            return [dict(row) for row in db.execute("SELECT * FROM commitment_progress_updates ORDER BY rowid")]

@@ -1234,10 +1234,26 @@ class CommitmentIDParams(Params):
     commitment_id: str
 
 
+class CommitmentProgressParams(Params):
+    commitment_id: str = Field(min_length=1, max_length=128)
+    source_session_id: str = Field(min_length=1, max_length=256)
+    update_id: str = Field(min_length=1, max_length=128)
+    text: str = Field(min_length=1, max_length=4000)
+
+
+class CommitmentProgressUpdate(CommitmentProgressParams):
+    created_at: float
+
+
+class CommitmentProgressResult(Result):
+    progress_update: CommitmentProgressUpdate
+
+
 class CommitmentListResult(Result):
     supported: bool
     commitments: list[OpenModel]
     reminders: list[OpenModel]
+    progress_updates: list[CommitmentProgressUpdate]
 
 
 class CommitmentItemResult(Result):
@@ -1249,7 +1265,9 @@ class CommitmentHistoryResult(Result):
 
 
 method("commitments.list", params=Params, result=CommitmentListResult,
-       doc="Durable commitments and deduplicated due reminders for this profile.")
+       doc="Durable commitments, due reminders, and explicit progress updates for this profile.")
+method("commitments.publish_progress", params=CommitmentProgressParams, result=CommitmentProgressResult,
+       doc="Publish a durable idempotent progress update to a commitment's exact private native source.")
 method("commitments.capture", params=CommitmentCaptureParams, result=CommitmentItemResult,
        doc="Infer an editable commitment from an actionable prompt, or reuse an existing commitment.")
 method("commitments.update", params=CommitmentUpdateParams, result=CommitmentItemResult,

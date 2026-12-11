@@ -1294,6 +1294,7 @@ def _(rid, params: dict) -> dict:
             "learning.progress",
             "learning.review",
             "prompt.chat_mode",
+            "commitments.publish_progress",
             "architecture.list",
             "architecture.describe",
             "architecture.check",
