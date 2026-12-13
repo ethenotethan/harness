@@ -907,6 +907,8 @@ async def start_gateway(config: Optional[GatewayConfig] = None, replace: bool = 
         # From here every exit (a READY publication that raises included) runs the shutdown tail,
         # which stops the cron ticker and housekeeping before the adapters they deliver through close.
         from gateway.run_runtime import publish_gateway_runtime_ready, wait_gateway_runtime
+        commitment_stop = threading.Event()
+        hank_thread = push_thread = None
         try:
             # READY only once adapters, cron and housekeeping run; missing systemd state just disables watchdog.
             publish_gateway_runtime_ready(runner)
@@ -920,11 +922,22 @@ async def start_gateway(config: Optional[GatewayConfig] = None, replace: bool = 
                 # gateway (chat -q, TUI) only uses the native WebSocket; it mounts on first request.
                 from gateway.run_api import warm_gateway_dashboard
                 warm_gateway_dashboard(runner)
+                from gateway.hank_idle import start_idle_revisit_worker
+                from tui_gateway.private_push import start_private_push_worker
+                hank_thread = _best_effort(lambda: start_idle_revisit_worker(runner, commitment_stop),
+                                           "Hank idle revisit worker did not start: %s")
+                push_thread = _best_effort(lambda: start_private_push_worker(runner, commitment_stop),
+                                           "Private push worker did not start: %s")
             await wait_gateway_runtime(runner)
         finally:
+            commitment_stop.set()
             try:
                 await runner.stop()
             finally:
+                from gateway.run import _await_thread_exit
+                for worker in (hank_thread, push_thread):
+                    if worker is not None and not await _await_thread_exit(worker, timeout=2):
+                        logger.warning("%s still unwinding after shutdown; new publication disabled", worker.name)
                 verdict = await _start_gateway_shutdown_tail(
                     runner, _control_server, cron_stop, cron_provider, cron_thread, housekeeping_thread,
                     _planned_stop_watcher_stop, _planned_stop_watcher_thread, _signal_initiated_shutdown)

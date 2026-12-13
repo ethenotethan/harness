@@ -9,7 +9,6 @@ OpenAI-compatible frontend connects at http://localhost:8642/v1 with API_SERVER_
 import asyncio
 import errno
 import hashlib
-import hmac
 import itertools
 import json
 from contextlib import contextmanager, nullcontext, suppress
@@ -122,6 +121,7 @@ from gateway.platforms import api_server_room_dispatch as _room_dispatch
 from gateway.platforms import api_server_room_grants as _room_grants
 from gateway.platforms import api_server_runs as _api_runs
 from gateway.platforms.api_server_openai_routes import OpenAICompatRoutesMixin
+from gateway.platforms.api_server_request_auth import APIRequestAuthMixin
 from gateway.platforms.api_server_memory_sessions import ApiServerMemorySessions
 from gateway.platforms.api_server_bot_chat import reset_local_title_owner
 from gateway.platforms.base import (
@@ -1058,7 +1058,7 @@ def _run_route_delegate(name: str):
     return _handler
 
 
-class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
+class APIServerAdapter(APIRequestAuthMixin, OpenAICompatRoutesMixin, BasePlatformAdapter):
     """aiohttp server routing OpenAI-format requests through hermes-agent's AIAgent."""
 
     # Stateless request/response (``send()`` is a stub): async-delivery tools must not promise
@@ -1429,47 +1429,6 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
                 "Failed to resolve a usable profile-scoped API_SERVER_KEY for %r: %s",
                 profile, type(exc).__name__)
             return ""
-
-    @staticmethod
-    def _auth_failed_response() -> web.Response:
-        return web.json_response(
-            {"error": {"message": "Invalid gateway API key (API_SERVER_KEY)", "type": "gateway_auth_error",
-                       "code": "gateway_auth_failed"}},
-            status=401)
-
-    def _check_auth(self, request: web.Request) -> Optional[web.Response]:
-        """Validate the Bearer token; None when OK, else a 401. The no-key branch (connect()
-        refuses to start without API_SERVER_KEY) exists for tests/manual wiring on the default
-        listener only; named profiles fail closed rather than inherit the owner's key."""
-        profile = _api_request_profile.get()
-        expected_key = self._expected_api_key()
-        if not expected_key:
-            if not (profile and profile != "default"):
-                return None
-            logger.warning(
-                "API server rejected request for profile %r: no profile-scoped "
-                "API_SERVER_KEY is configured; %s",
-                profile, self._request_audit_log_suffix(request))
-            return self._auth_failed_response()
-        auth_header = request.headers.get("Authorization", "")
-        if auth_header.startswith("Bearer "):
-            token = auth_header[7:].strip()
-            # Compare as bytes: compare_digest raises TypeError on non-ASCII str, and the
-            # token is raw client input — a stray byte must 401, not 500.
-            if hmac.compare_digest(token.encode(), expected_key.encode()):
-                return None
-        logger.warning("API server rejected invalid API key: %s", self._request_audit_log_suffix(request))
-        return self._auth_failed_response()
-
-    def _check_ws_auth(self, request: "web.Request") -> Optional["web.Response"]:
-        """Authenticate a WebSocket upgrade with an Apple-client fallback."""
-        expected_key = self._expected_api_key()
-        query_key = request.query.get("api_key", "")
-        if expected_key and query_key and hmac.compare_digest(
-            query_key.encode(), expected_key.encode()
-        ):
-            return None
-        return self._check_auth(request)
 
     async def _handle_file_download(self, request):
         """Serve a session-scoped file staged from an agent MEDIA response."""
@@ -4041,11 +4000,15 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         # Fork (harness): a forum member connects with their own token instead of the owner's
         # key. Looked up first, so a member's upgrade is not logged as a rejected key.
         forum_member = self._forum_member_for(request)
-        auth_err = None if forum_member is not None else self._check_ws_auth(request)
+        expected_key = self._expected_api_key() if forum_member is None else ""
+        auth_err = None if forum_member is not None else self._check_ws_auth(request, expected_key=expected_key)
         if auth_err:
             return auth_err
+        from hermes_constants import get_hermes_home
         from tui_gateway import forum_members as _forum_members
         forum_restricted = _forum_members.is_restricted(forum_member)
+        # Forum tokens and the keyless test/manual route do not establish owner authority.
+        commitment_owner_home = get_hermes_home().resolve() if expected_key else None
 
         ws = WebSocketResponse()
         await ws.prepare(request)
@@ -4063,7 +4026,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             not be entered twice.
             """
 
-            __slots__ = ("_closed", "_loop", "_send_lock", "_ws", "forum_member")
+            __slots__ = ("_closed", "_loop", "_send_lock", "_ws", "commitment_owner_home", "forum_member")
 
             def __init__(self, ws_: "WebSocketResponse", loop_: asyncio.AbstractEventLoop) -> None:
                 self._ws = ws_
@@ -4073,6 +4036,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
                 # Who authenticated this socket when it was not the owner's key; the forum
                 # handlers read it as the caller (tui_gateway/forum_members.py::caller).
                 self.forum_member = forum_member
+                self.commitment_owner_home = commitment_owner_home
 
             def write(self, obj: dict) -> bool:
                 if self._closed:

@@ -15,6 +15,8 @@ def main():
     parser.add_argument("--home", required=True)
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--seed-ui", action="store_true")
+    parser.add_argument("--portal-auth", action="store_true",
+                        help="Serve the API adapter's authenticated Portal WebSocket instead")
     args = parser.parse_args()
     home = Path(args.home).expanduser().resolve()
     if home == Path.home() / ".hermes" or "commitment-e2e" not in home.name:
@@ -51,6 +53,27 @@ def main():
             "completion_criteria": "The timer starts, pauses, and completes with verified tests",
             "revisit_at": None,
         })
+    if args.portal_auth:
+        import asyncio
+        from aiohttp import web
+        from gateway.config import PlatformConfig
+        from gateway.platforms.api_server import APIServerAdapter
+
+        adapter = APIServerAdapter(PlatformConfig(enabled=True, extra={"key": "synthetic-portal-key"}))
+        api = web.Application(middlewares=[adapter._make_profile_prefix_middleware()])
+        api.router.add_get("/v1/ws", adapter._handle_ws)
+        async def serve():
+            runner = web.AppRunner(api)
+            await runner.setup()
+            try:
+                await web.TCPSite(runner, "127.0.0.1", args.port).start()
+                print(f"Portal WebSocket listening on {runner.addresses[0][1]}", flush=True)
+                await asyncio.Event().wait()
+            finally:
+                await runner.cleanup()
+
+        asyncio.run(serve())
+        return
     app = FastAPI()
 
     @app.websocket("/v1/ws")

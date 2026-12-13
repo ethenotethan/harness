@@ -5,7 +5,9 @@ Notification service. Unlike WebSocket events — which only reach a live,
 connected app — APNs pushes arrive with the app dead, the Mac asleep, or on
 another device entirely.
 
-## What gets pushed
+## Legacy broadcast payloads
+
+The following are legacy payload conventions, not proof of a production event caller.
 
 | Event | Push | Category |
 |-------|------|----------|
@@ -63,6 +65,39 @@ has no APNs credentials — surface that in settings rather than failing.
 Tokens live in `~/.hermes/push_tokens.json` (bounded at 50, LRU-evicted).
 Tokens Apple reports dead (410 Unregistered / BadDeviceToken) are pruned
 automatically on send.
+
+## Private Commitment registration
+
+An API-key-authenticated Portal owner on `/v1/ws` sees the
+`push.private_commitments.v2` capability. For `push.register`, send the OS token,
+`platform`, `bundle_id`, a canonical lowercase `installation_id` UUID, and the
+64-digit lowercase hex `gateway_scope` used by Portal's private-thread tap
+parser. Also send a strictly increasing positive `registration_generation`
+per installation (at most 2^53 − 1). The server chooses the recipient profile
+from the authenticated connection, never the payload. Forum tokens, ticketed
+native WebSockets, and keyless connections cannot register a private recipient.
+
+`private_commitments: true` acknowledges the scoped registration, and `entry`
+is empty. `apns_configured` is a configuration signal, not a delivery receipt.
+An installation registers one device per owner profile, separate from legacy
+broadcast and from pre-v2 private registrations. A newer registration replaces
+the token and route together. `push.unregister` takes the installation ID,
+exact gateway scope and a fresh generation, without a token. Even if no matching
+row exists, it persists the generation fence so a delayed registration cannot
+re-create that binding. It cannot delete a different scope or installation.
+Both mutations echo the applied generation in a scoped response; stale
+generations return `4090` before checking token uniqueness; a fresh generation
+with a token already bound to another installation returns `4001` without
+advancing the generation. Private routes cannot use `notify_all`.
+
+A normal gateway can alert on newly recorded Needs Attention reminders and
+scheduled Hank progress for followed Commitments in its launch profile. It
+rechecks Follow, mute, the private root, and the exact device binding before
+each send. The owner-only `commitments.push.get_mute` and
+`commitments.push.set_mute` methods control alerts independently of in-thread
+delivery. The bounded queue consumes occurrences before network I/O; it does
+not retry uncertain sends or backfill old occurrences. A fake-provider receipt
+does not qualify signed-device APNs delivery or tap-through.
 
 ## Notes
 

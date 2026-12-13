@@ -10,7 +10,7 @@ producer can extend them without tripping the strict gate.
 
 from __future__ import annotations
 
-from pydantic import Field
+from pydantic import Field, StrictInt
 
 from .base import JsonValue, Params, Payload, Result
 from .common import OpenModel, SessionParams
@@ -544,12 +544,17 @@ class PushRegisterParams(Params):
     platform: str | None = None
     device_name: str | None = None
     bundle_id: str | None = None
+    installation_id: str | None = None
+    gateway_scope: str | None = None
+    registration_generation: StrictInt | None = None
 
 
 class PushRegisterResult(Result):
     registered: bool
     apns_configured: bool
     entry: OpenModel
+    private_commitments: bool = False
+    registration_generation: int | None = None
 
 
 method("push.register", params=PushRegisterParams, result=PushRegisterResult,
@@ -558,10 +563,15 @@ method("push.register", params=PushRegisterParams, result=PushRegisterResult,
 
 class PushUnregisterParams(Params):
     token: str | None = None
+    installation_id: str | None = None
+    gateway_scope: str | None = None
+    registration_generation: StrictInt | None = None
 
 
 class PushUnregisterResult(Result):
     removed: bool
+    private_commitments: bool = False
+    registration_generation: int | None = None
 
 
 method("push.unregister", params=PushUnregisterParams, result=PushUnregisterResult,
@@ -1234,10 +1244,26 @@ class CommitmentIDParams(Params):
     commitment_id: str
 
 
+class CommitmentProgressParams(Params):
+    commitment_id: str = Field(min_length=1, max_length=128)
+    source_session_id: str = Field(min_length=1, max_length=256)
+    update_id: str = Field(min_length=1, max_length=128)
+    text: str = Field(min_length=1, max_length=4000)
+
+
+class CommitmentProgressUpdate(CommitmentProgressParams):
+    created_at: float
+
+
+class CommitmentProgressResult(Result):
+    progress_update: CommitmentProgressUpdate
+
+
 class CommitmentListResult(Result):
     supported: bool
     commitments: list[OpenModel]
     reminders: list[OpenModel]
+    progress_updates: list[CommitmentProgressUpdate]
 
 
 class CommitmentItemResult(Result):
@@ -1248,11 +1274,52 @@ class CommitmentHistoryResult(Result):
     history: list[OpenModel]
 
 
+class CommitmentFollowParams(Params):
+    commitment_id: str = Field(min_length=1, max_length=128)
+    source_session_id: str = Field(min_length=1, max_length=256)
+
+
+class CommitmentFollowChangeParams(CommitmentFollowParams):
+    expected_revision: int = Field(strict=True, ge=0, le=9007199254740991)
+
+
+class CommitmentFollowDecision(CommitmentFollowParams):
+    enabled: bool
+    revision: int
+    updated_at: float | None
+
+
+class CommitmentFollowResult(Result):
+    follow: CommitmentFollowDecision
+
+
+class CommitmentPushMuteParams(CommitmentFollowParams):
+    muted: bool = Field(strict=True)
+
+
+class CommitmentPushMuteResult(Result):
+    muted: bool
+
+
+method("commitments.push.get_mute", params=CommitmentFollowParams, result=CommitmentPushMuteResult,
+       doc="Read private Commitment push mute without changing follow consent.")
+method("commitments.push.set_mute", params=CommitmentPushMuteParams, result=CommitmentPushMuteResult,
+       doc="Mute or unmute future private alerts without changing in-thread delivery.")
+
+
 method("commitments.list", params=Params, result=CommitmentListResult,
-       doc="Durable commitments and deduplicated due reminders for this profile.")
+       doc="Durable commitments, due reminders, and explicit progress updates for this profile.")
+method("commitments.publish_progress", params=CommitmentProgressParams, result=CommitmentProgressResult,
+       doc="Publish a durable idempotent progress update to a commitment's exact private native source.")
 method("commitments.capture", params=CommitmentCaptureParams, result=CommitmentItemResult,
        doc="Infer an editable commitment from an actionable prompt, or reuse an existing commitment.")
 method("commitments.update", params=CommitmentUpdateParams, result=CommitmentItemResult,
        doc="Revision-fenced commitment edits; evidence is required to close.")
 method("commitments.history", params=CommitmentIDParams, result=CommitmentHistoryResult,
        doc="Immutable revision history for a durable commitment.")
+method("commitments.follow.get", params=CommitmentFollowParams, result=CommitmentFollowResult,
+       doc="Read the Portal owner's follow consent for this commitment and exact private source.")
+method("commitments.follow.opt_in", params=CommitmentFollowChangeParams, result=CommitmentFollowResult,
+       doc="Explicitly enable durable follow consent at the observed follow revision.")
+method("commitments.follow.revoke", params=CommitmentFollowChangeParams, result=CommitmentFollowResult,
+       doc="Durably revoke follow consent at the observed follow revision.")

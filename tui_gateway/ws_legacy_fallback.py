@@ -55,11 +55,15 @@ def legacy_fallback_allowed(actor: Any, method: str) -> bool:
     capability map; never a second list that could drift) and *method* is neither a session verb
     the authority owns nor a process-global sidecar verb."""
     from gateway.runtime_bootstrap import _PURPOSE_CAPABILITIES
+    capabilities = frozenset(getattr(actor, "capabilities", ()) or ())
+    # Publishing speaks on behalf of the profile's agent; a chat grant alone isn't enough.
+    if method == "commitments.publish_progress" and "session:operator" not in capabilities:
+        return False
     if method in _PROCESS_GLOBAL:
         return False
     if method.startswith(_SESSION_NAMESPACES) and method not in _SESSION_FALLBACK_ALLOWED:
         return False
-    return _PURPOSE_CAPABILITIES["interactive"] <= frozenset(getattr(actor, "capabilities", ()) or ())
+    return _PURPOSE_CAPABILITIES["interactive"] <= capabilities
 
 
 def connection_profile_home() -> str | None:
