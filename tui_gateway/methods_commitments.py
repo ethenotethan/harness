@@ -125,5 +125,52 @@ method("commitments.push.get_mute")(_follow_rpc(None, push=True))
 method("commitments.push.set_mute")(_follow_rpc(True, push=True))
 
 
+def _association_rpc(associate):
+    def handle(rid, params):
+        from hermes_state import SessionDB
+        from pydantic import ValidationError
+        from tui_gateway.commitment_github import EvidenceUnavailable
+        from tui_gateway.commitments import AssociationConflict, CommitmentStore
+        from tui_gateway.contracts.harness import CommitmentAssociateParams, CommitmentReconcileParams
+
+        home = getattr(current_transport(), "commitment_owner_home", None)
+        if home is None:
+            return _err(rid, 4403, "commitment association and reconciliation require an authenticated Portal owner")
+        model = CommitmentAssociateParams if associate else CommitmentReconcileParams
+        try:
+            request = model.model_validate(params)
+        except ValidationError:
+            return _err(rid, 4001, "invalid commitment association or reconciliation parameters")
+        store = CommitmentStore(home)
+        try:
+            if isinstance(request, CommitmentAssociateParams):
+                source = request.source_session_id
+                origin = store.get(request.commitment_id)["source_session_id"]
+                with SessionDB(db_path=home / "state.db") as db:
+                    for durable_id in {source, origin}:
+                        row = db.get_session(durable_id)
+                        if (row is None or row["source"] not in {"desktop", "gui"}
+                                or row["chat_type"] not in {None, "dm"} or row["parent_session_id"] is not None):
+                            raise ValueError("private native source session not found")
+                item = store.associate(request.commitment_id, request.revision, source,
+                                       request.project_key, request.outcome_key, request.pull_requests)
+            else:
+                item = store.reconcile(request.commitment_id, request.revision)
+        except AssociationConflict as exc:
+            return _err(rid, 4090, str(exc))
+        except EvidenceUnavailable as exc:
+            return _err(rid, 5020, str(exc))
+        except ValueError as exc:
+            return _err(rid, 4001, str(exc))
+        return _ok(rid, {"commitment": item})
+
+    return handle
+
+
+method("commitments.associate")(_association_rpc(True))
+method("commitments.reconcile")(_association_rpc(False))
+
+
 def register(server):
     _registry.install(server)
+    server._LONG_HANDLERS = server._LONG_HANDLERS | {"commitments.reconcile"}

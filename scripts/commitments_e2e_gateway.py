@@ -10,7 +10,7 @@ from pathlib import Path
 import sys
 
 
-def main():
+def main(*, prepare=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--home", required=True)
     parser.add_argument("--port", type=int, required=True)
@@ -34,6 +34,8 @@ def main():
         "  api_key: synthetic-not-a-credential\ndashboard:\n  turn_isolation: false\n"
         "toolsets: []\nagent:\n  max_iterations: 1\n", encoding="utf-8")
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    if prepare is not None:
+        prepare(home)
     from fastapi import FastAPI, WebSocket
     from hermes_state import SessionDB
     from tui_gateway.ws import handle_ws

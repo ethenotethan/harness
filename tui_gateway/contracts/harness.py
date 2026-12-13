@@ -1244,6 +1244,18 @@ class CommitmentIDParams(Params):
     commitment_id: str
 
 
+class CommitmentReconcileParams(Params):
+    commitment_id: str = Field(min_length=1, max_length=128)
+    revision: int = Field(strict=True, ge=1, le=9007199254740991)
+
+
+class CommitmentAssociateParams(CommitmentReconcileParams):
+    source_session_id: str = Field(min_length=1, max_length=256)
+    project_key: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,79}$")
+    outcome_key: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,79}$")
+    pull_requests: list[str] = Field(default_factory=list, max_length=8)
+
+
 class CommitmentProgressParams(Params):
     commitment_id: str = Field(min_length=1, max_length=128)
     source_session_id: str = Field(min_length=1, max_length=256)
@@ -1317,6 +1329,10 @@ method("commitments.update", params=CommitmentUpdateParams, result=CommitmentIte
        doc="Revision-fenced commitment edits; evidence is required to close.")
 method("commitments.history", params=CommitmentIDParams, result=CommitmentHistoryResult,
        doc="Immutable revision history for a durable commitment.")
+method("commitments.associate", params=CommitmentAssociateParams, result=CommitmentItemResult,
+       doc="Owner-only revision-fenced association of a private root and PRs with an explicit project/outcome.")
+method("commitments.reconcile", params=CommitmentReconcileParams, result=CommitmentItemResult,
+       doc="Owner-only refresh of observed GitHub pull request and check evidence; never closes a commitment.")
 method("commitments.follow.get", params=CommitmentFollowParams, result=CommitmentFollowResult,
        doc="Read the Portal owner's follow consent for this commitment and exact private source.")
 method("commitments.follow.opt_in", params=CommitmentFollowChangeParams, result=CommitmentFollowResult,

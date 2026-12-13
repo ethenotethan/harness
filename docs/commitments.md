@@ -22,6 +22,42 @@ A transaction records one durable inbox reminder per `(commitment_id, due)` and
 moves it to Needs you. A second sweep cannot notify twice; a snooze sets a new
 due time. Profile homes are isolated.
 
+## Associate conversations and reconcile pull request evidence
+
+Use the API-key-authenticated Portal `/v1/ws` connection. `gateway.capabilities`
+advertises both operations only for that owner connection. Forum credentials,
+including admins, do not confer owner authority.
+
+1. Capture one Commitment normally. Call `commitments.associate` with its
+   `commitment_id`, current `revision`, exact durable `source_session_id`,
+   `project_key`, `outcome_key`, and optional `pull_requests` (GitHub PR URLs).
+   Use the same Commitment and keys when attaching another private root. The
+   owner makes the match explicitly; similar titles or prompt text never merge
+   records. A second record claiming the same pair gets a conflict identifying the
+   existing Commitment. The original source still owns Follow, reminders and
+   progress; associated roots can display the contract without receiving those
+   occurrences. At most 16 private roots and eight PRs can be attached.
+2. Call `commitments.reconcile` with `commitment_id` and current `revision`.
+   It reads each associated public GitHub PR and its check runs for the observed
+   head SHA. It records a structured snapshot (`github_observations`, with the
+   URL, head SHA, PR state and check summary; `github_observed_at` is when that
+   snapshot last changed). Both source-to-PR provenance and all associated links
+   remain separately available. Only read-only public GitHub REST requests are
+   made; there is no background polling or PR mutation.
+3. Use `commitments.list` or `commitments.history` to read the same ID, source
+   links, `blocker`, and review action. Failed checks, closed-unmerged PRs,
+   unknown checks and open PRs all require review. An all-merged snapshot with
+   passing observed checks still asks the owner to review the completion criteria.
+   Observations never write `completion_evidence` or close a Commitment. Check
+   runs are not a full required-check, branch-protection, or deployment verdict.
+
+The update and its history snapshot commit together. An unchanged refresh is a
+no-op; a concurrent edit gets `4090` rather than being overwritten. GitHub read
+failures return `5020` with no partial ledger update; the prior snapshot remains
+historical evidence, not a fresh result. Adding a new PR invalidates the current
+snapshot until reconciliation without deleting revision history. This first
+slice supports add-only explicit associations and public GitHub pull requests.
+
 ## Explicit progress updates
 
 An owner/operator can use `commitments.publish_progress` to publish a meaningful
@@ -114,6 +150,11 @@ Generated TypeScript and OpenRPC contracts are updated with `scripts/gen_gateway
 restarts the backend, and verifies that progress and due reminders replay separately.
 `test_commitment_follow_rpc.py` covers owner consent, revocation, and restart
 replay through the authenticated API adapter's Portal WebSocket in synthetic homes.
+`test_commitment_reconcile_rpc.py` starts with an empty ledger and uses that
+same authenticated adapter across process restarts; only the public GitHub HTTP
+peer is replaced by a scripted loopback server. `test_commitment_delivery_rpc.py`
+drives two real prompt admissions and tool dispatches with a test-only fixed
+destination and an inert Telegram sender, then rechecks the ledger after restart.
 `test_commitment_idle.py` drives real agent tool dispatch against a scripted loopback
 inference endpoint, including concurrent/restarted workers and in-flight revocation.
 

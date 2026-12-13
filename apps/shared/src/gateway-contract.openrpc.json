@@ -853,6 +853,24 @@
       }
     },
     {
+      "name": "commitments.associate",
+      "summary": "Owner-only revision-fenced association of a private root and PRs with an explicit project/outcome.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/CommitmentAssociateParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/CommitmentItemResult"
+        }
+      }
+    },
+    {
       "name": "commitments.capture",
       "summary": "Infer an editable commitment from an actionable prompt, or reuse an existing commitment.",
       "params": [
@@ -1011,6 +1029,24 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/CommitmentPushMuteResult"
+        }
+      }
+    },
+    {
+      "name": "commitments.reconcile",
+      "summary": "Owner-only refresh of observed GitHub pull request and check evidence; never closes a commitment.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/CommitmentReconcileParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/CommitmentItemResult"
         }
       }
     },
@@ -15294,6 +15330,56 @@
         "title": "CommandsCatalogResult",
         "type": "object"
       },
+      "CommitmentAssociateParams": {
+        "additionalProperties": false,
+        "properties": {
+          "commitment_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Commitment Id",
+            "type": "string"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "source_session_id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Source Session Id",
+            "type": "string"
+          },
+          "project_key": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,79}$",
+            "title": "Project Key",
+            "type": "string"
+          },
+          "outcome_key": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,79}$",
+            "title": "Outcome Key",
+            "type": "string"
+          },
+          "pull_requests": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Pull Requests",
+            "type": "array"
+          }
+        },
+        "required": [
+          "commitment_id",
+          "revision",
+          "source_session_id",
+          "project_key",
+          "outcome_key"
+        ],
+        "title": "CommitmentAssociateParams",
+        "type": "object"
+      },
       "CommitmentCaptureParams": {
         "additionalProperties": false,
         "properties": {
@@ -15657,6 +15743,29 @@
           "muted"
         ],
         "title": "CommitmentPushMuteResult",
+        "type": "object"
+      },
+      "CommitmentReconcileParams": {
+        "additionalProperties": false,
+        "properties": {
+          "commitment_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Commitment Id",
+            "type": "string"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "commitment_id",
+          "revision"
+        ],
+        "title": "CommitmentReconcileParams",
         "type": "object"
       },
       "CommitmentUpdateParams": {

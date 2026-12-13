@@ -1296,6 +1296,7 @@ def _(rid, params: dict) -> dict:
             "prompt.chat_mode",
             "commitments.publish_progress",
             *(["commitments.follow.get", "commitments.follow.opt_in", "commitments.follow.revoke",
+               "commitments.associate", "commitments.reconcile",
                "push.private_commitments.v2", "commitments.push.get_mute", "commitments.push.set_mute"]
               if getattr(current_transport(), "commitment_owner_home", None) is not None else []),
             "architecture.list",

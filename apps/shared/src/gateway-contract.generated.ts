@@ -2590,6 +2590,18 @@ export interface CommitmentIDParams {
 export interface CommitmentHistoryResult {
   history: OpenModel[]
 }
+export interface CommitmentAssociateParams {
+  commitment_id: string
+  revision: number
+  source_session_id: string
+  project_key: string
+  outcome_key: string
+  pull_requests?: string[]
+}
+export interface CommitmentReconcileParams {
+  commitment_id: string
+  revision: number
+}
 export interface CommitmentFollowResult {
   follow: CommitmentFollowDecision
 }
@@ -6905,6 +6917,8 @@ export interface RpcMethods {
   'command.resolve': { params: CommandResolveParams; result: CommandResolveResult }
   /** Categorized slash metadata (registry, quick, plugin, skill) for completion menus. */
   'commands.catalog': { params: CommandsCatalogParams; result: CommandsCatalogResult }
+  /** Owner-only revision-fenced association of a private root and PRs with an explicit project/outcome. */
+  'commitments.associate': { params: CommitmentAssociateParams; result: CommitmentItemResult }
   /** Infer an editable commitment from an actionable prompt, or reuse an existing commitment. */
   'commitments.capture': { params: CommitmentCaptureParams; result: CommitmentItemResult }
   /** Read the Portal owner's follow consent for this commitment and exact private source. */
@@ -6923,6 +6937,8 @@ export interface RpcMethods {
   'commitments.push.get_mute': { params: CommitmentFollowParams; result: CommitmentPushMuteResult }
   /** Mute or unmute future private alerts without changing in-thread delivery. */
   'commitments.push.set_mute': { params: CommitmentPushMuteParams; result: CommitmentPushMuteResult }
+  /** Owner-only refresh of observed GitHub pull request and check evidence; never closes a commitment. */
+  'commitments.reconcile': { params: CommitmentReconcileParams; result: CommitmentItemResult }
   /** Revision-fenced commitment edits; evidence is required to close. */
   'commitments.update': { params: CommitmentUpdateParams; result: CommitmentItemResult }
   /** Path / @-reference completions for the composer (files, folders, profiles, plugin providers). */
@@ -7577,6 +7593,7 @@ export const RPC_METHODS = [
   'command.dispatch',
   'command.resolve',
   'commands.catalog',
+  'commitments.associate',
   'commitments.capture',
   'commitments.follow.get',
   'commitments.follow.opt_in',
@@ -7586,6 +7603,7 @@ export const RPC_METHODS = [
   'commitments.publish_progress',
   'commitments.push.get_mute',
   'commitments.push.set_mute',
+  'commitments.reconcile',
   'commitments.update',
   'complete.path',
   'complete.slash',

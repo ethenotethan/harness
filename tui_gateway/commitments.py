@@ -27,6 +27,10 @@ class FollowRevisionConflict(ValueError):
     """A different follow decision superseded the caller's snapshot."""
 
 
+class AssociationConflict(ValueError):
+    """The Commitment revision or explicit project/outcome binding changed."""
+
+
 @dataclass(frozen=True)
 class IdleClaim:
     commitment_id: str
@@ -50,6 +54,9 @@ class CommitmentStore:
                 CREATE TABLE IF NOT EXISTS commitment_history (
                     commitment_id TEXT NOT NULL, revision INTEGER NOT NULL,
                     body TEXT NOT NULL, PRIMARY KEY(commitment_id, revision));
+                CREATE TABLE IF NOT EXISTS commitment_outcomes (
+                    project_key TEXT NOT NULL, outcome_key TEXT NOT NULL, commitment_id TEXT NOT NULL UNIQUE,
+                    PRIMARY KEY(project_key, outcome_key));
                 CREATE TABLE IF NOT EXISTS commitment_reminders (
                     commitment_id TEXT NOT NULL, due REAL NOT NULL, created_at REAL NOT NULL,
                     PRIMARY KEY(commitment_id, due));
@@ -187,6 +194,70 @@ class CommitmentStore:
         with self.connection() as db:
             self._get(db, commitment_id)
             return [json.loads(row[0]) for row in db.execute("SELECT body FROM commitment_history WHERE commitment_id=? ORDER BY revision", (commitment_id,))]
+
+    @staticmethod
+    def _check_association_revision(item, revision):
+        if type(revision) is not int or item["revision"] != revision:
+            raise AssociationConflict("revision conflict; refresh before editing")
+        if item["status"] in {"closed", "dropped"}:
+            raise ValueError("cannot associate or reconcile a terminal commitment")
+
+    def _save_association_change(self, db, item, changes):
+        if any(key not in item or item[key] != value for key, value in changes.items()):
+            item.update(changes, revision=item["revision"] + 1, updated_at=time.time())
+            self._save(db, item)
+        return item
+
+    def associate(self, cid, revision, source, project, outcome, pull_requests):
+        from tui_gateway.commitment_github import MAX_PULL_REQUESTS, pull_url
+
+        links = {pull_url(url) for url in pull_requests}
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            item = self._get(db, cid)
+            self._check_association_revision(item, revision)
+            if "project_key" in item and (item["project_key"], item["outcome_key"]) != (project, outcome):
+                raise AssociationConflict("commitment already has a different project/outcome")
+            binding = db.execute("SELECT commitment_id FROM commitment_outcomes WHERE project_key=? AND outcome_key=?",
+                                 (project, outcome)).fetchone()
+            if binding is not None and binding[0] != cid:
+                raise AssociationConflict(f"project/outcome already belongs to commitment {binding[0]}")
+            db.execute("INSERT OR IGNORE INTO commitment_outcomes VALUES (?,?,?)", (project, outcome, cid))
+            prior_links = item.get("pull_requests", [])
+            all_links = sorted(set(prior_links) | links)
+            primary = item["source_session_id"]
+            sources = [primary, *sorted((set(item.get("source_session_ids", [])) | {source}) - {primary})]
+            if len(sources) > 16 or len(all_links) > MAX_PULL_REQUESTS:
+                raise ValueError("too many associated sources or pull requests")
+            by_source = item.get("source_pull_requests", {})
+            if links:
+                by_source = {**by_source, source: sorted(set(by_source.get(source, [])) | links)}
+            changes = dict(
+                project_key=project, outcome_key=outcome, source_session_ids=sources,
+                pull_requests=all_links, source_pull_requests=by_source,
+            )
+            if prior_links != all_links and "github_observations" in item:
+                changes.update(github_observations=[], github_observed_at=None,
+                               blocker="GitHub evidence needs refresh",
+                               next_action="Reconcile all associated pull requests", next_actor="user")
+            return self._save_association_change(db, item, changes)
+
+    def reconcile(self, cid, revision):
+        from tui_gateway.commitment_github import next_step, observe
+
+        item = self.get(cid)
+        self._check_association_revision(item, revision)
+        if not item.get("pull_requests"):
+            raise ValueError("associate pull requests before reconciling")
+        observations = observe(item["pull_requests"])
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            item = self._get(db, cid)
+            self._check_association_revision(item, revision)
+            changes = {"github_observations": observations, **next_step(observations)}
+            if observations != item.get("github_observations"):
+                changes["github_observed_at"] = time.time()
+            return self._save_association_change(db, item, changes)
 
     def reminders(self):
         with self.connection() as db:
