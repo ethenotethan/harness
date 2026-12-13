@@ -1,7 +1,5 @@
 """Actual ledger producers, owner policy, and private APNs request delivery."""
 import json
-import sys
-
 
 import httpx
 import pytest
@@ -12,6 +10,9 @@ from tests.tui_gateway.test_commitment_push import DEVICE
 from tests.waiting import wait_until
 from tui_gateway.commitments import CommitmentStore
 
+# Pytest discovers these fixtures in this module; they're not direct Python calls.
+__all__ = ['followed', 'inference']
+
 
 @pytest.fixture
 def tmp_path(tmp_path):
@@ -20,7 +21,7 @@ def tmp_path(tmp_path):
     return home
 
 
-@pytest.mark.skipif(sys.platform == 'win32', reason='Daemon fixture uses POSIX signals')
+@pytest.mark.platforms('linux', 'macos')  # Daemon fixture uses POSIX signals.
 def test_normal_gateway_sends_new_occurrences_once_across_restart(tmp_path, followed, inference):
     store, item = followed
     cid = item['commitment_id']

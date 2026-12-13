@@ -243,7 +243,7 @@ def deliver_pending(home: Path, *, available=lambda: True):
 
 def start_private_push_worker(runner, stop):
     """Run one sender for the owned launch profile, independently of inference and cron."""
-    from threading import Thread
+    from agent.memory_provider import spawn_context_thread
     from gateway.runtime_ownership import process_ownership
     from hermes_constants import get_hermes_home
 
@@ -261,9 +261,9 @@ def start_private_push_worker(runner, stop):
                     with retirement.work() as admitted:
                         if admitted:
                             deliver_pending(home, available=available)
-            except Exception as exc:
+            except Exception as exc:  # health: allow BLE001 -- keep the sender alive; transport errors can expose the device token in the request URL
                 logger.warning('Private push worker failed (%s)', type(exc).__name__)
 
-    thread = Thread(target=run, name='gateway-private-push', daemon=True)
+    thread = spawn_context_thread(run, name='gateway-private-push')
     process_ownership.start_writer(thread)
     return thread

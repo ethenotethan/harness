@@ -6,11 +6,12 @@ import json
 import logging
 from pathlib import Path
 import sqlite3
-from threading import Lock, Thread
+from threading import Lock
 import time
 from typing import Any, Callable
 
 from agent.estop import is_engaged
+from agent.memory_provider import spawn_context_thread
 from hermes_constants import get_hermes_home
 from tui_gateway.commitments import CommitmentStore, IdleClaim
 
@@ -117,7 +118,7 @@ def execute_idle_commitment(commitment_id: str, source_session_id: str, *, follo
                 return None
             claim, item = reservation
             return _review(home, store, claim, item, available, notify)
-        except Exception as exc:
+        except Exception as exc:  # health: allow BLE001 -- provider setup errors can expose credentials; fail closed and log type only
             # Never log source data, prompt contents, or provider credentials.
             _logger.warning('Hank idle attempt failed (%s)', type(exc).__name__)
             return None
@@ -163,7 +164,7 @@ def _review(home, store, claim, item, available, notify):
                 'performed work, or treat an ordinary reminder as progress. Otherwise finish silently.\n'
                 + json.dumps(contract),
             )
-    except Exception as exc:
+    except Exception as exc:  # health: allow BLE001 -- preserve any committed receipt; provider errors can expose prompts
         _logger.warning('Hank idle review failed (%s)', type(exc).__name__)
     finally:
         with grant.lock:
@@ -171,7 +172,7 @@ def _review(home, store, claim, item, available, notify):
         _grant.reset(token)
         try:
             agent.close()
-        except Exception as exc:
+        except Exception as exc:  # health: allow BLE001 -- cleanup must preserve the receipt; client errors can expose credentials
             _logger.warning('Hank idle cleanup failed (%s)', type(exc).__name__)
     return grant.receipt
 
@@ -180,7 +181,7 @@ def start_idle_revisit_worker(runner, stop):
     """A single off-loop worker owned by the normal gateway lifecycle."""
     from gateway.runtime_ownership import process_ownership
 
-    thread = Thread(target=_run_revisits, args=(runner, stop), name='gateway-hank-idle', daemon=True)
+    thread = spawn_context_thread(_run_revisits, args=(runner, stop), name='gateway-hank-idle')
     process_ownership.start_writer(thread)
     return thread
 
@@ -235,5 +236,5 @@ def _run_revisits(runner, stop):
                 execute_idle_commitment(cid, source, follow_revision=follow_revision,
                                         expected_occurrence=(revision, due), available=available,
                                         notify=home == launch_home)
-        except Exception as exc:
+        except Exception as exc:  # health: allow BLE001 -- keep rotating after a failed tick; scope resolver errors can expose secrets
             _logger.warning('Hank idle revisit tick failed (%s)', type(exc).__name__)

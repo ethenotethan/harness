@@ -7,12 +7,12 @@ from pathlib import Path
 import subprocess
 import sys
 import threading
-import time
 from contextlib import contextmanager
 
 import pytest
 
 from hermes_state import SessionDB
+from tests.waiting import async_wait_until, wait_until
 from tui_gateway.commitments import CommitmentStore
 
 
@@ -203,13 +203,65 @@ def test_concurrent_trigger_cannot_start_a_second_review(tmp_path, followed, inf
     assert len(requests) == 2 and store.progress_updates() == [receipt]
 
 
+@pytest.mark.parametrize('worker', ['idle', 'push'])
+def test_commitment_worker_keeps_launch_profile(tmp_path, monkeypatch, worker):
+    from gateway.hank_idle import start_idle_revisit_worker
+    from gateway.runtime_ownership import process_ownership
+    from hermes_constants import get_hermes_home, reset_hermes_home_override, set_hermes_home_override
+    from tui_gateway.private_push import start_private_push_worker
+
+    monkeypatch.setattr(process_ownership, 'start_writer', lambda thread: thread.start())
+    observed = []
+
+    class StopAfterObserving:
+        def wait(self, _timeout):
+            observed.append(get_hermes_home().resolve())
+            return True
+
+    start = start_idle_revisit_worker if worker == 'idle' else start_private_push_worker
+    token = set_hermes_home_override(tmp_path)
+    try:
+        thread = start(None, StopAfterObserving())
+        thread.join(timeout=5)
+    finally:
+        reset_hermes_home_override(token)
+    assert observed == [tmp_path.resolve()]
+
+
+def _observe_idle_polls(path):
+    """Record finished iterations (including busy skips) at the worker's wait boundary."""
+    return f'''
+from pathlib import Path
+run_revisits = hank_idle._run_revisits
+
+def observe_revisits(runner, stop):
+    class ObservedStop:
+        waiting = False
+        is_set = staticmethod(stop.is_set)
+
+        def wait(self, timeout):
+            if self.waiting:
+                with Path({str(path)!r}).open('ab') as ticks:
+                    ticks.write(b'.')
+            self.waiting = True
+            return stop.wait(timeout)
+
+    run_revisits(runner, ObservedStop())
+
+hank_idle._run_revisits = observe_revisits
+'''
+
+
+def _completed_polls(path):
+    return path.stat().st_size if path.exists() else 0
+
+
 @contextmanager
 def idle_daemon(home, label, *, setup=''):
     import signal
 
     from tests.gateway.fixtures.local_recovery_probe import child_env
     from tests.gateway.test_normal_runtime_boot import control
-    from tests.waiting import wait_until
 
     root = Path(__file__).resolve().parents[2]
     user = home / 'synthetic-user'
@@ -241,16 +293,16 @@ def idle_daemon(home, label, *, setup=''):
                 proc.wait(timeout=10)
 
 
-@pytest.mark.skipif(sys.platform == 'win32', reason='Daemon fixture uses POSIX signals')
+@pytest.mark.platforms('linux', 'macos')  # Daemon fixture uses POSIX signals.
 def test_gateway_dispatches_idle_review_and_dedupes_across_restart(tmp_path, followed, inference):
-    from tests.waiting import wait_until
-
     store, item = followed
     assert store.sweep() == 1  # Let the independent reminder fire first.
     requests, before_tool = inference
-    entered, release = threading.Event(), threading.Event()
+    entered, release, overlapping = threading.Event(), threading.Event(), threading.Event()
 
     def hold_inference():
+        if entered.is_set() and not release.is_set():
+            overlapping.set()
         entered.set()
         release.wait(10)
 
@@ -266,7 +318,7 @@ def test_gateway_dispatches_idle_review_and_dedupes_across_restart(tmp_path, fol
             store.update(other_id, second['revision'], {'revisit_at': 1.0})
             store.set_follow(other_id, 'source-b', enabled=True, expected_revision=0)
             assert store.sweep() == 1
-            time.sleep(.65)
+            assert not overlapping.wait(0.65), 'a second review entered inference while the first was held'
             assert len(requests) == 1 and not store.progress_updates()
             store.set_follow(other_id, 'source-b', enabled=False, expected_revision=1)
             release.set()
@@ -281,8 +333,9 @@ def test_gateway_dispatches_idle_review_and_dedupes_across_restart(tmp_path, fol
             assert receipt['text'] == 'Timer tests passed.'
     finally:
         release.set()
-    with idle_daemon(tmp_path, 'restarted-idle'):
-        time.sleep(.45)  # Over two shortened polls with the original due still present.
+    ticks = tmp_path / 'restart-ticks'
+    with idle_daemon(tmp_path, 'restarted-idle', setup=_observe_idle_polls(ticks)):
+        wait_until(lambda: _completed_polls(ticks) >= 2, what='restart polls for the original due time')
         assert store.progress_updates() == [receipt] and len(requests) == 2
         # A newly due occurrence for the same source proves the restarted scheduler is live.
         current = store.get(item['commitment_id'])
@@ -296,18 +349,19 @@ def test_gateway_dispatches_idle_review_and_dedupes_across_restart(tmp_path, fol
         assert not db.get_messages('source-a') and not db.get_messages('source-b')
 
 
-@pytest.mark.skipif(sys.platform == 'win32', reason='Daemon fixture uses POSIX signals')
+@pytest.mark.platforms('linux', 'macos')  # Daemon fixture uses POSIX signals.
 def test_gateway_idle_review_can_finish_silently_and_cannot_publish_after_revocation(tmp_path, followed, inference):
-    from tests.waiting import wait_until
-
     store, item = followed
     requests, before_tool = inference
     cid = item['commitment_id']
     store.update(cid, item['revision'], {'next_action': 'No observable milestone', 'completion_evidence': ''})
     assert store.sweep() == 1
-    with idle_daemon(tmp_path, 'silent-idle'):
-        wait_until(lambda: len(requests) == 1, timeout=15, what='silent review requested')
-        time.sleep(.65)
+    ticks = tmp_path / 'silent-ticks'
+    with idle_daemon(tmp_path, 'silent-idle', setup=_observe_idle_polls(ticks)):
+        wait_until(lambda: requests, timeout=15, what='silent review requested')
+        # A tick that made a request cannot complete until the review returns.
+        observed = _completed_polls(ticks)
+        wait_until(lambda: _completed_polls(ticks) > observed, what='silent review completed')
         assert len(requests) == 1 and not store.progress_updates()
 
         def revoke_before_tool():
@@ -326,10 +380,9 @@ def test_gateway_idle_review_can_finish_silently_and_cannot_publish_after_revoca
         assert not db.get_messages('source-a') and not db.get_messages('source-b')
 
 
-@pytest.mark.skipif(sys.platform == 'win32', reason='Daemon fixture uses POSIX signals')
+@pytest.mark.platforms('linux', 'macos')  # Daemon fixture uses POSIX signals.
 def test_gateway_defers_due_review_until_foreground_turn_finishes(tmp_path, followed, inference):
     from tests.gateway.fixtures.local_recovery_probe import rpc, websocket
-    from tests.waiting import async_wait_until
 
     store, item = followed
     cid = item['commitment_id']
@@ -337,6 +390,7 @@ def test_gateway_defers_due_review_until_foreground_turn_finishes(tmp_path, foll
     assert store.sweep() == 1
     requests, before_tool = inference
     entered, release = threading.Event(), threading.Event()
+    ticks = tmp_path / 'foreground-ticks'
 
     def hold_foreground():
         entered.set()
@@ -352,14 +406,16 @@ def test_gateway_defers_due_review_until_foreground_turn_finishes(tmp_path, foll
             assert accepted['result']['status'] == 'queued', accepted
             assert await asyncio.to_thread(entered.wait, 15), 'foreground did not reach inference'
             store.set_follow(cid, 'source-a', enabled=True, expected_revision=2)
-            await asyncio.sleep(.65)  # Assert absence across several polling intervals.
+            observed = _completed_polls(ticks)
+            await async_wait_until(lambda: _completed_polls(ticks) >= observed + 2,
+                                   what='idle polls during the held foreground turn')
             assert len(requests) == 1 and not store.progress_updates()
             release.set()
             updates = await async_wait_until(store.progress_updates, timeout=15, what='idle review after foreground')
             assert [update['source_session_id'] for update in updates] == ['source-a']
 
     try:
-        with idle_daemon(tmp_path, 'foreground-idle') as desc:
+        with idle_daemon(tmp_path, 'foreground-idle', setup=_observe_idle_polls(ticks)) as desc:
             asyncio.run(exercise(desc))
     finally:
         release.set()
