@@ -26,7 +26,11 @@ def test_first_send_persists_commitment_before_agent_turn(monkeypatch, tmp_path,
         assert item["status"] == "working"
         assert len(db.get_messages_as_conversation(key)) == int(persist_user)
         assert server._persist_session_row_for_submit("chat", session, "Build a greeting", capture_commitment=False) is None
-        assert len(CommitmentStore(tmp_path).list()) == 1
+        assert server._persist_session_row_for_submit(
+            "delivery", session, "Please send the completed CI report to me on Telegram",
+            capture_commitment=True, persist_user=persist_user,
+        ) is None
+        assert [row["commitment_id"] for row in CommitmentStore(tmp_path).list()] == [item["commitment_id"]]
     finally:
         server._sessions.pop(sid, None)
         db.close()

@@ -9,7 +9,10 @@ and every successful capture/edit/reminder records a history snapshot atomically
 
 `commitments.list`, `.capture`, `.update`, `.history` are profile-scoped RPCs.
 Explicit action-shaped non-chat prompts capture before work starts (inline and
-isolated compute). Greetings are ignored; exact repeats and short continuation
+isolated compute). Automatic capture skips prompts starting with `Send` or
+`Please send`: one-shot delivery is not automatically a durable outcome.
+An intentional `commitments.capture` can still track delivery itself. Existing
+rows are not silently archived or closed. Greetings are ignored; exact repeats and short continuation
 prompts reuse a commitment. Capture is deliberately conservative, rule-based,
 and editable, not an LLM inference pass or a promise to recognize all intents.
 Nothing closes a commitment merely because an agent turn finishes.

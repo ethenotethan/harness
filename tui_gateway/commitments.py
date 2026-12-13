@@ -20,6 +20,7 @@ TEXT_FIELDS = frozenset({"desired_result", "completion_evidence", "completion_cr
 EDITABLE = TEXT_FIELDS | {"status", "revisit_at"}
 _ACTION = re.compile(r"^(?:please\s+)?(?:build|implement|fix|create|write|find|research|prepare|send|schedule|book|test|review|make|help me)\b", re.IGNORECASE)
 _FOLLOWUP = re.compile(r"^(?:continue|resume|try again|keep going|yes|do it)[.!\s]*$", re.IGNORECASE)
+_DELIVERY = re.compile(r"^(?:please\s+)?send\b", re.IGNORECASE)
 
 
 class FollowRevisionConflict(ValueError):
@@ -104,12 +105,16 @@ class CommitmentStore:
         db.execute("UPDATE commitments SET revision=?,body=? WHERE id=?", (item["revision"], body, item["commitment_id"]))
         db.execute("INSERT INTO commitment_history VALUES (?,?,?)", (item["commitment_id"], item["revision"], body))
 
-    def capture(self, source_session_id: str, prompt: str):
+    def capture(self, source_session_id: str, prompt: str, *, automatic: bool = False):
         if not isinstance(source_session_id, str) or not source_session_id.strip():
             raise ValueError("source_session_id required")
         if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 100000:
             raise ValueError("prompt must contain 1–100000 characters")
         text = prompt.strip()
+        # Delivery is an execution request, not evidence of unfinished work.
+        # Explicit capture remains available when delivery itself is the outcome.
+        if automatic and _DELIVERY.match(text):
+            return None
         fingerprint = hashlib.sha256(" ".join(text.lower().split()).encode()).hexdigest()
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
