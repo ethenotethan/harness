@@ -2210,17 +2210,27 @@ export interface PushRegisterParams {
   platform?: string | null
   device_name?: string | null
   bundle_id?: string | null
+  installation_id?: string | null
+  gateway_scope?: string | null
+  registration_generation?: number | null
 }
 export interface PushRegisterResult {
   registered: boolean
   apns_configured: boolean
   entry: OpenModel
+  private_commitments?: boolean
+  registration_generation?: number | null
 }
 export interface PushUnregisterParams {
   token?: string | null
+  installation_id?: string | null
+  gateway_scope?: string | null
+  registration_generation?: number | null
 }
 export interface PushUnregisterResult {
   removed: boolean
+  private_commitments?: boolean
+  registration_generation?: number | null
 }
 export interface LearningCourseSetParams {
   id?: string | null
@@ -2527,6 +2537,18 @@ export interface ForumThreadSessionResult {
   profile: string
   messages: OpenModel[]
 }
+export interface CommitmentFollowParams {
+  commitment_id: string
+  source_session_id: string
+}
+export interface CommitmentPushMuteResult {
+  muted: boolean
+}
+export interface CommitmentPushMuteParams {
+  commitment_id: string
+  source_session_id: string
+  muted: boolean
+}
 export interface CommitmentListResult {
   supported: boolean
   commitments: OpenModel[]
@@ -2567,6 +2589,21 @@ export interface CommitmentIDParams {
 }
 export interface CommitmentHistoryResult {
   history: OpenModel[]
+}
+export interface CommitmentFollowResult {
+  follow: CommitmentFollowDecision
+}
+export interface CommitmentFollowDecision {
+  commitment_id: string
+  source_session_id: string
+  enabled: boolean
+  revision: number
+  updated_at: number | null
+}
+export interface CommitmentFollowChangeParams {
+  commitment_id: string
+  source_session_id: string
+  expected_revision: number
 }
 export interface I18nLanguagesResult {
   languages: LanguageOption[]
@@ -6870,12 +6907,22 @@ export interface RpcMethods {
   'commands.catalog': { params: CommandsCatalogParams; result: CommandsCatalogResult }
   /** Infer an editable commitment from an actionable prompt, or reuse an existing commitment. */
   'commitments.capture': { params: CommitmentCaptureParams; result: CommitmentItemResult }
+  /** Read the Portal owner's follow consent for this commitment and exact private source. */
+  'commitments.follow.get': { params: CommitmentFollowParams; result: CommitmentFollowResult }
+  /** Explicitly enable durable follow consent at the observed follow revision. */
+  'commitments.follow.opt_in': { params: CommitmentFollowChangeParams; result: CommitmentFollowResult }
+  /** Durably revoke follow consent at the observed follow revision. */
+  'commitments.follow.revoke': { params: CommitmentFollowChangeParams; result: CommitmentFollowResult }
   /** Immutable revision history for a durable commitment. */
   'commitments.history': { params: CommitmentIDParams; result: CommitmentHistoryResult }
   /** Durable commitments, due reminders, and explicit progress updates for this profile. */
   'commitments.list': { params: Params; result: CommitmentListResult }
   /** Publish a durable idempotent progress update to a commitment's exact private native source. */
   'commitments.publish_progress': { params: CommitmentProgressParams; result: CommitmentProgressResult }
+  /** Read private Commitment push mute without changing follow consent. */
+  'commitments.push.get_mute': { params: CommitmentFollowParams; result: CommitmentPushMuteResult }
+  /** Mute or unmute future private alerts without changing in-thread delivery. */
+  'commitments.push.set_mute': { params: CommitmentPushMuteParams; result: CommitmentPushMuteResult }
   /** Revision-fenced commitment edits; evidence is required to close. */
   'commitments.update': { params: CommitmentUpdateParams; result: CommitmentItemResult }
   /** Path / @-reference completions for the composer (files, folders, profiles, plugin providers). */
@@ -7531,9 +7578,14 @@ export const RPC_METHODS = [
   'command.resolve',
   'commands.catalog',
   'commitments.capture',
+  'commitments.follow.get',
+  'commitments.follow.opt_in',
+  'commitments.follow.revoke',
   'commitments.history',
   'commitments.list',
   'commitments.publish_progress',
+  'commitments.push.get_mute',
+  'commitments.push.set_mute',
   'commitments.update',
   'complete.path',
   'complete.slash',

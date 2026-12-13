@@ -1295,6 +1295,9 @@ def _(rid, params: dict) -> dict:
             "learning.review",
             "prompt.chat_mode",
             "commitments.publish_progress",
+            *(["commitments.follow.get", "commitments.follow.opt_in", "commitments.follow.revoke",
+               "push.private_commitments.v2", "commitments.push.get_mute", "commitments.push.set_mute"]
+              if getattr(current_transport(), "commitment_owner_home", None) is not None else []),
             "architecture.list",
             "architecture.describe",
             "architecture.check",
@@ -1373,9 +1376,13 @@ def _(rid, params: dict) -> dict:
         - ``bundle_id`` (str, optional): per-device topic override (macOS and
           iOS builds have different bundle ids).
 
-    Returns the stored entry plus ``apns_configured`` so clients can tell the
-    user when the gateway has no APNs credentials.
+    Owner-only private registration requires installation, scope and generation.
+    Its acknowledgement never echoes the device identity.
     """
+    if {"installation_id", "gateway_scope", "registration_generation"} & params.keys():
+        from tui_gateway.private_push import private_registration
+
+        return private_registration(rid, params, current_transport(), _ok, _err, remove=False)
     try:
         from tui_gateway.apns_sender import is_configured
         from tui_gateway.push_store import register_token
@@ -1399,6 +1406,10 @@ def _(rid, params: dict) -> dict:
 @method("push.unregister")
 def _(rid, params: dict) -> dict:
     """Remove an APNs device token (e.g. on sign-out)."""
+    if {"installation_id", "gateway_scope", "registration_generation"} & params.keys():
+        from tui_gateway.private_push import private_registration
+
+        return private_registration(rid, params, current_transport(), _ok, _err, remove=True)
     try:
         from tui_gateway.push_store import unregister_token
 

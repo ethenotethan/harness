@@ -1437,12 +1437,13 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
                        "code": "gateway_auth_failed"}},
             status=401)
 
-    def _check_auth(self, request: web.Request) -> Optional[web.Response]:
+    def _check_auth(self, request: web.Request, *, expected_key: str | None = None) -> Optional[web.Response]:
         """Validate the Bearer token; None when OK, else a 401. The no-key branch (connect()
         refuses to start without API_SERVER_KEY) exists for tests/manual wiring on the default
         listener only; named profiles fail closed rather than inherit the owner's key."""
         profile = _api_request_profile.get()
-        expected_key = self._expected_api_key()
+        if expected_key is None:
+            expected_key = self._expected_api_key()
         if not expected_key:
             if not (profile and profile != "default"):
                 return None
@@ -1461,15 +1462,16 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         logger.warning("API server rejected invalid API key: %s", self._request_audit_log_suffix(request))
         return self._auth_failed_response()
 
-    def _check_ws_auth(self, request: "web.Request") -> Optional["web.Response"]:
+    def _check_ws_auth(self, request: "web.Request", *, expected_key: str | None = None) -> Optional["web.Response"]:
         """Authenticate a WebSocket upgrade with an Apple-client fallback."""
-        expected_key = self._expected_api_key()
+        if expected_key is None:
+            expected_key = self._expected_api_key()
         query_key = request.query.get("api_key", "")
         if expected_key and query_key and hmac.compare_digest(
             query_key.encode(), expected_key.encode()
         ):
             return None
-        return self._check_auth(request)
+        return self._check_auth(request, expected_key=expected_key)
 
     async def _handle_file_download(self, request):
         """Serve a session-scoped file staged from an agent MEDIA response."""
@@ -4041,11 +4043,15 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         # Fork (harness): a forum member connects with their own token instead of the owner's
         # key. Looked up first, so a member's upgrade is not logged as a rejected key.
         forum_member = self._forum_member_for(request)
-        auth_err = None if forum_member is not None else self._check_ws_auth(request)
+        expected_key = self._expected_api_key() if forum_member is None else ""
+        auth_err = None if forum_member is not None else self._check_ws_auth(request, expected_key=expected_key)
         if auth_err:
             return auth_err
+        from hermes_constants import get_hermes_home
         from tui_gateway import forum_members as _forum_members
         forum_restricted = _forum_members.is_restricted(forum_member)
+        # Forum tokens and the keyless test/manual route do not establish owner authority.
+        commitment_owner_home = get_hermes_home().resolve() if expected_key else None
 
         ws = WebSocketResponse()
         await ws.prepare(request)
@@ -4063,7 +4069,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             not be entered twice.
             """
 
-            __slots__ = ("_closed", "_loop", "_send_lock", "_ws", "forum_member")
+            __slots__ = ("_closed", "_loop", "_send_lock", "_ws", "commitment_owner_home", "forum_member")
 
             def __init__(self, ws_: "WebSocketResponse", loop_: asyncio.AbstractEventLoop) -> None:
                 self._ws = ws_
@@ -4073,6 +4079,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
                 # Who authenticated this socket when it was not the owner's key; the forum
                 # handlers read it as the caller (tui_gateway/forum_members.py::caller).
                 self.forum_member = forum_member
+                self.commitment_owner_home = commitment_owner_home
 
             def write(self, obj: dict) -> bool:
                 if self._closed:

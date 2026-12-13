@@ -74,5 +74,56 @@ def commitment_history(rid, params):
         return _err(rid, 4001, str(exc))
 
 
+def _follow_rpc(enabled, *, push=False):
+    def handle(rid, params):
+        from hermes_state import SessionDB
+        from pydantic import ValidationError
+        from tui_gateway.commitments import CommitmentStore, FollowRevisionConflict
+        from tui_gateway.contracts.harness import CommitmentFollowChangeParams, CommitmentFollowParams
+        from tui_gateway.contracts.harness import CommitmentPushMuteParams
+
+        # Use the profile authenticated at upgrade, never a profile or live session from params.
+        home = getattr(current_transport(), "commitment_owner_home", None)
+        if home is None:
+            return _err(rid, 4403, "follow consent requires an authenticated Portal owner")
+        model = (CommitmentFollowParams if enabled is None else
+                 CommitmentPushMuteParams if push else CommitmentFollowChangeParams)
+        try:
+            request = model.model_validate(params)
+        except ValidationError:
+            return _err(rid, 4001, "invalid follow parameters")
+        source, cid = request.source_session_id, request.commitment_id
+        if not source.strip() or not cid.strip():
+            return _err(rid, 4001, "commitment_id and source_session_id must be nonblank")
+        with SessionDB(db_path=home / "state.db") as db:
+            row = db.get_session(source)
+        if (row is None or row["source"] not in {"desktop", "gui"}
+                or row["chat_type"] not in {None, "dm"} or row["parent_session_id"] is not None):
+            return _err(rid, 4001, "private native source session not found")
+        store = CommitmentStore(home)
+        try:
+            if push:
+                muted = store.push_mute(cid, source, muted=None if enabled is None else request.muted)
+                return _ok(rid, {"muted": muted})
+            if enabled is None:
+                decision = store.get_follow(cid, source)
+            else:
+                decision = store.set_follow(cid, source, enabled=enabled, expected_revision=params["expected_revision"])
+        except FollowRevisionConflict as exc:
+            return _err(rid, 4090, str(exc))
+        except ValueError as exc:
+            return _err(rid, 4001, str(exc))
+        return _ok(rid, {"follow": decision})
+
+    return handle
+
+
+method("commitments.follow.get")(_follow_rpc(None))
+method("commitments.follow.opt_in")(_follow_rpc(True))
+method("commitments.follow.revoke")(_follow_rpc(False))
+method("commitments.push.get_mute")(_follow_rpc(None, push=True))
+method("commitments.push.set_mute")(_follow_rpc(True, push=True))
+
+
 def register(server):
     _registry.install(server)

@@ -101,6 +101,10 @@ def _send_one(client, cfg: dict, entry: dict, payload: dict, auth: str) -> None:
         resp = client.post(url, json=payload, headers=headers, timeout=10)
         if resp.status_code == 200:
             return
+        if payload.get("portal_route") == "private_thread_v1":
+            # Private bindings require exact-match retirement in their own registry.
+            logger.warning("Private APNs request rejected: HTTP %s", resp.status_code)
+            return
         body = resp.text[:200]
         logger.warning("APNs %s for %s…: %s", resp.status_code, token[:8], body)
         if resp.status_code == 410 or "BadDeviceToken" in body or "Unregistered" in body:
@@ -109,7 +113,10 @@ def _send_one(client, cfg: dict, entry: dict, payload: dict, auth: str) -> None:
             prune_token(token)
             logger.info("pruned dead APNs token %s…", token[:8])
     except Exception as exc:
-        logger.warning("APNs send failed for %s…: %s", token[:8], exc)
+        if payload.get("portal_route") == "private_thread_v1":
+            logger.warning("Private APNs request failed: %s", type(exc).__name__)
+        else:
+            logger.warning("APNs send failed for %s…: %s", token[:8], exc)
 
 
 def _deliver(payload: dict) -> None:
@@ -152,6 +159,8 @@ def notify_all(
     ``session_id`` rides in the custom payload so the client's existing
     notification-tap routing (userInfo["session_id"]) opens the right session.
     """
+    if extra and ("portal_route" in extra or "gateway_scope" in extra or "source_session_id" in extra):
+        raise ValueError("private push routing is not supported by broadcast")
     if not is_configured():
         return
     alert: dict = {"title": title[:120], "body": body[:220]}

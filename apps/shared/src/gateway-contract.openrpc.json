@@ -871,6 +871,60 @@
       }
     },
     {
+      "name": "commitments.follow.get",
+      "summary": "Read the Portal owner's follow consent for this commitment and exact private source.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/CommitmentFollowParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/CommitmentFollowResult"
+        }
+      }
+    },
+    {
+      "name": "commitments.follow.opt_in",
+      "summary": "Explicitly enable durable follow consent at the observed follow revision.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/CommitmentFollowChangeParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/CommitmentFollowResult"
+        }
+      }
+    },
+    {
+      "name": "commitments.follow.revoke",
+      "summary": "Durably revoke follow consent at the observed follow revision.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/CommitmentFollowChangeParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/CommitmentFollowResult"
+        }
+      }
+    },
+    {
       "name": "commitments.history",
       "summary": "Immutable revision history for a durable commitment.",
       "params": [
@@ -921,6 +975,42 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/CommitmentProgressResult"
+        }
+      }
+    },
+    {
+      "name": "commitments.push.get_mute",
+      "summary": "Read private Commitment push mute without changing follow consent.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/CommitmentFollowParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/CommitmentPushMuteResult"
+        }
+      }
+    },
+    {
+      "name": "commitments.push.set_mute",
+      "summary": "Mute or unmute future private alerts without changing in-thread delivery.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/CommitmentPushMuteParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/CommitmentPushMuteResult"
         }
       }
     },
@@ -15235,6 +15325,117 @@
         "title": "CommitmentCaptureParams",
         "type": "object"
       },
+      "CommitmentFollowChangeParams": {
+        "additionalProperties": false,
+        "properties": {
+          "commitment_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Commitment Id",
+            "type": "string"
+          },
+          "source_session_id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Source Session Id",
+            "type": "string"
+          },
+          "expected_revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Expected Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "commitment_id",
+          "source_session_id",
+          "expected_revision"
+        ],
+        "title": "CommitmentFollowChangeParams",
+        "type": "object"
+      },
+      "CommitmentFollowDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "commitment_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Commitment Id",
+            "type": "string"
+          },
+          "source_session_id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Source Session Id",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "commitment_id",
+          "source_session_id",
+          "enabled",
+          "revision",
+          "updated_at"
+        ],
+        "title": "CommitmentFollowDecision",
+        "type": "object"
+      },
+      "CommitmentFollowParams": {
+        "additionalProperties": false,
+        "properties": {
+          "commitment_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Commitment Id",
+            "type": "string"
+          },
+          "source_session_id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Source Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "commitment_id",
+          "source_session_id"
+        ],
+        "title": "CommitmentFollowParams",
+        "type": "object"
+      },
+      "CommitmentFollowResult": {
+        "additionalProperties": false,
+        "properties": {
+          "follow": {
+            "$ref": "#/components/schemas/CommitmentFollowDecision"
+          }
+        },
+        "required": [
+          "follow"
+        ],
+        "title": "CommitmentFollowResult",
+        "type": "object"
+      },
       "CommitmentHistoryResult": {
         "additionalProperties": false,
         "properties": {
@@ -15414,6 +15615,48 @@
           "created_at"
         ],
         "title": "CommitmentProgressUpdate",
+        "type": "object"
+      },
+      "CommitmentPushMuteParams": {
+        "additionalProperties": false,
+        "properties": {
+          "commitment_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Commitment Id",
+            "type": "string"
+          },
+          "source_session_id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Source Session Id",
+            "type": "string"
+          },
+          "muted": {
+            "title": "Muted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "commitment_id",
+          "source_session_id",
+          "muted"
+        ],
+        "title": "CommitmentPushMuteParams",
+        "type": "object"
+      },
+      "CommitmentPushMuteResult": {
+        "additionalProperties": false,
+        "properties": {
+          "muted": {
+            "title": "Muted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "muted"
+        ],
+        "title": "CommitmentPushMuteResult",
         "type": "object"
       },
       "CommitmentUpdateParams": {
@@ -38605,6 +38848,42 @@
             ],
             "default": null,
             "title": "Bundle Id"
+          },
+          "installation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Installation Id"
+          },
+          "gateway_scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Gateway Scope"
+          },
+          "registration_generation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Registration Generation"
           }
         },
         "title": "PushRegisterParams",
@@ -38623,6 +38902,23 @@
           },
           "entry": {
             "$ref": "#/components/schemas/OpenModel"
+          },
+          "private_commitments": {
+            "default": false,
+            "title": "Private Commitments",
+            "type": "boolean"
+          },
+          "registration_generation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Registration Generation"
           }
         },
         "required": [
@@ -38647,6 +38943,42 @@
             ],
             "default": null,
             "title": "Token"
+          },
+          "installation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Installation Id"
+          },
+          "gateway_scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Gateway Scope"
+          },
+          "registration_generation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Registration Generation"
           }
         },
         "title": "PushUnregisterParams",
@@ -38658,6 +38990,23 @@
           "removed": {
             "title": "Removed",
             "type": "boolean"
+          },
+          "private_commitments": {
+            "default": false,
+            "title": "Private Commitments",
+            "type": "boolean"
+          },
+          "registration_generation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Registration Generation"
           }
         },
         "required": [
