@@ -165,6 +165,14 @@ class ToolLabel(Payload):
     preview: str = ""
 
 
+class AttachedRunLink(OpenModel):
+    """Durable locator for an async delegate_task worker (not a live status snapshot)."""
+
+    task_index: int
+    subagent_id: str
+    child_session_id: str
+
+
 class TranscriptMessage(OpenModel):
     """One transcript row as the gateway PROJECTS it for renderers (``session_history._project_history``):
     ``text``, display-only ``timestamp`` / ``display_kind`` / ``display_metadata``, the durable ``row_id``
@@ -184,6 +192,8 @@ class TranscriptMessage(OpenModel):
     args: dict[str, JsonValue] | None = None
     labels: list[ToolLabel] | None = None
     reasoning: str | None = None
+    parent_turn_row_id: int | None = None
+    attached_runs: list[AttachedRunLink] | None = None
 
 
 class SubagentStatus(WireEnum):

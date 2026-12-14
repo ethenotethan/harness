@@ -246,8 +246,15 @@ class TaskIdResult(Result):
     task_id: str
 
 
-method("prompt.background", params=SideAgentParams, result=TaskIdResult,
-       doc="Run a task on a fresh agent in the background; the answer arrives as background.complete.")
+class BackgroundTaskResult(TaskIdResult):
+    """Stored IDs, not the parent viewer's runtime ID. The child owns its own transcript."""
+
+    parent_session_id: str
+    child_session_id: str
+
+
+method("prompt.background", params=SideAgentParams, result=BackgroundTaskResult,
+       doc="Persist a child session, then run a fresh agent; the answer arrives as background.complete.")
 method("prompt.btw", params=SideAgentParams, result=TaskIdResult,
        doc="Side question over a snapshot of the live conversation; the answer arrives as btw.complete.")
 

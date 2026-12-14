@@ -124,20 +124,25 @@ def test_prompt_background_turn_survives_parent_close(launch_db_env, tmp_path, m
     profile_home = tmp_path / "profiles" / "work"
     profile_home.mkdir(parents=True)
     parent_db = registry.acquire(profile_home / "state.db")
-    parent = type("Parent", (), {"model": "m", "provider": "p", "_fallback_chain": [], "_session_db": parent_db})()
-    session = {"agent": parent, "session_key": "k", "profile_home": None}
+    parent_db.create_session("old", source="tui", model="m")
+    parent_db.create_session("tip", source="tui", model="m", parent_session_id="old")
+    parent_db.end_session("old", "compression")
+    parent = type("Parent", (), {"model": "m", "provider": "p", "_fallback_chain": [],
+                                 "_session_db": parent_db, "session_id": "tip"})()
+    session = {"agent": parent, "session_key": "old", "profile_home": None}
     seen = {}
 
     class FakeAgent:
         def __init__(self, **kwargs):
             seen["db"] = kwargs["session_db"]
+            seen["child"] = kwargs["session_id"]
 
         def run_conversation(self, **_kw):
             registry.release_or_close(parent_db)  # parent closes / resets mid-turn
             # Still registry-owned and open: the side agent's own reference kept the generation alive
             # (no #94736 emergency reopen of a torn-down connection).
             seen["still_shared"] = seen["db"]._shared_registry_owned and seen["db"]._conn is not None
-            seen["db"].create_session("bg_1", source="tui", model="m")
+            seen["db"].append_message(seen["child"], "assistant", "ok")
             return {"final_response": "ok"}
 
     class InlineThread:
@@ -156,13 +161,28 @@ def test_prompt_background_turn_survives_parent_close(launch_db_env, tmp_path, m
             patch("tui_gateway.server._set_session_context", return_value=None), \
             patch("tui_gateway.server._clear_session_context"), \
             patch("tui_gateway.server._session_cwd", return_value=str(tmp_path)), \
-            patch("tui_gateway.server._emit"):
-        server._methods["prompt.background"]("rid", {"text": "hi", "session_id": "ui1"})
+            patch("tui_gateway.server._emit") as emit:
+        reply = server._methods["prompt.background"]("rid", {"text": "hi", "session_id": "ui1"})
+
+    child = seen["child"]
+    link = {"parent_session_id": "tip", "child_session_id": child}
+    assert reply["result"] == {"task_id": child, **link}
+    emit.assert_called_once_with("background.complete", "ui1", {"task_id": child, "text": "ok", **link})
 
     # The registry lends ONE shared object per path; the side agent's own refcount is what kept it open.
     assert seen["db"].db_path == parent_db.db_path
     assert seen["still_shared"] is True
     assert registry.stats()["live_generations"] == 0
+    from hermes_state import SessionDB
+    reopened = SessionDB(profile_home / "state.db")
+    try:
+        row = reopened.get_session(child)
+        assert row and row["parent_session_id"] == "tip"
+        assert [m["content"] for m in reopened.get_messages_as_conversation(child, include_ancestors=True)] == ["ok"]
+        reopened.end_session("tip", "compression")
+        assert reopened.get_compression_tip("old") == "tip"
+    finally:
+        reopened.close()
 
 
 def test_notification_owner_gate_resolves_rotated_key_in_the_session_profile_store(launch_db_env, tmp_path):
