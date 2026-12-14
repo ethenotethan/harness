@@ -28,6 +28,37 @@ or on a named profile's URL.
 
 The caller is always the socket's identity. No method takes an author.
 
+### What a member can reach besides the forum
+
+Things the gateway's owner has shared. Shared means every invited person may
+see and edit it; everything else answers "not found", so a member cannot tell
+a private thing from one that does not exist. The check runs where the socket
+is served, before a method is dispatched (`tui_gateway/sharing.py`), and only
+the methods listed there can be called at all.
+
+Artifacts are the first shared surface. An artifact is shared when its folder
+(category) is a shared folder, unless the artifact carries a mark of its own,
+which wins either way.
+
+| Method | For a member |
+| --- | --- |
+| `artifact.list` | The shared artifacts only; `shared_folders` only when one is listed |
+| `artifact.get`, `artifact.revisions`, `artifact.revision` | Shared artifacts; `4004` otherwise |
+| `artifact.set` | Edit a shared artifact, or create one in a shared folder. `updated_by` is set to `member:<username>`. `actions`, `queries` and a change of folder are refused with `4403` |
+| `artifact.comment.list`, `.add`, `.resolve` | On shared artifacts; the author is set to the member |
+| everything else under `artifact.*` | `4403`: deleting, filing, sharing, and running or declaring actions and queries stay with the owner |
+
+The owner or an admin shares with `artifact.share {id, shared}` (`true`,
+`false`, or `null` to follow the folder again) and `artifact.share_folder
+{category, shared}`. Both are metadata: no revision. `artifact.list` and
+`artifact.get` report `shared` on each artifact. A member's socket is sent
+`artifact.changed` and `artifact.comment.changed` for shared artifacts only,
+and no deletions.
+
+Not yet shared this way: wikis, workflows and sessions. An HTML artifact's
+buttons and live queries do nothing for a member, since they run handlers on
+the gateway.
+
 ### Accounts
 
 A person can instead be given an account: a username and a password

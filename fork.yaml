@@ -300,7 +300,12 @@ def:
         that profile exists and its terminal is sandboxed, and `forum.agent.setup` creates one
         as a clone of the owner's with only chosen folders mounted. A new session is given the
         channel's brief and its recent conversation.
+        People sign in with a username and a password (`POST /v1/forum/login`). Beyond the
+        forum a member reaches only what the owner has shared (`tui_gateway/sharing.py`):
+        artifacts first, by shared folder with a per-artifact override; private ones answer
+        "not found".
       globs:
+        - "tui_gateway/sharing.py"
         - "tui_gateway/forum_members.py"
         - "tui_gateway/forum_store.py"
         - "tui_gateway/forum_agent.py"

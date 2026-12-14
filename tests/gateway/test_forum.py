@@ -130,8 +130,11 @@ def test_a_member_is_held_to_the_forum_and_an_admin_is_not(hermes_home):
 
     assert members.member_may_call("forum.message.post")
     assert members.member_may_call("gateway.capabilities")
-    for method in ("session.list", "files.read", "artifact.get", "forumx.post", None):
+    for method in ("session.list", "files.read", "artifact.delete", "artifact.share", "artifact.action.invoke",
+                   "forumx.post", None):
         assert not members.member_may_call(method)
+    # Shared surfaces are reachable method by method; what is shared is checked per call.
+    assert members.member_may_call("artifact.get") and members.member_may_call("artifact.list")
 
     def event(kind):
         return {"jsonrpc": "2.0", "method": "event", "params": {"type": kind, "payload": {}}}
@@ -1053,7 +1056,7 @@ async def test_a_member_token_opens_the_socket_and_reaches_only_the_forum(hermes
         ws = await _open(cli, token)
         assert (await _rpc(ws, "forum.whoami"))["result"]["me"] == ada
         assert "forum" in (await _rpc(ws, "gateway.capabilities"))["result"]["capability_names"]
-        for method in ("session.list", "artifact.list", "files.browse", "prompt.submit"):
+        for method in ("session.list", "artifact.delete", "files.browse", "prompt.submit"):
             refused = await _rpc(ws, method)
             assert refused["error"] == {"code": 4403, "message": "this connection is limited to the forum"}
         await ws.close()
@@ -1230,3 +1233,143 @@ def test_prompt_submit_tells_the_forum_when_the_turn_thread_ends_without_an_outc
         "session_id": created["session_id"], "text": "hello", "_forum_terminal_callback": "x"})
     assert refused["error"]["code"] == 4124
     server._sessions.pop(created["session_id"], None)
+
+
+# ── What the owner has shared ────────────────────────────────────────────
+
+
+def test_an_artifact_is_shared_by_its_folder_unless_it_says_otherwise(hermes_home):
+    from tui_gateway import artifact_store as store
+
+    store.set_artifact("q3", "markdown", "# Q3", category="Reports")
+    store.set_artifact("taxes", "markdown", "# Taxes", category="Finance")
+    store.set_artifact("loose", "markdown", "# Loose")
+    assert not any(store.is_shared(store.get_artifact(i)) for i in ("q3", "taxes", "loose"))
+
+    assert store.set_folder_shared("reports", True) == ["reports"]
+    assert store.is_shared(store.get_artifact("q3")) and not store.is_shared(store.get_artifact("taxes"))
+
+    # The artifact's own mark wins over its folder, either way.
+    store.set_shared("q3", False)
+    store.set_shared("taxes", True)
+    store.set_shared("loose", True)
+    assert [store.is_shared(store.get_artifact(i)) for i in ("q3", "taxes", "loose")] == [False, True, True]
+    store.set_shared("q3", None)
+    assert store.is_shared(store.get_artifact("q3"))
+
+    # Sharing is metadata: no revision, and an edit does not undo it.
+    before = store.get_artifact("taxes")["rev"]
+    assert len(store.list_revisions("taxes")) == 1
+    store.set_artifact("taxes", "markdown", "# Taxes 2")
+    assert store.get_artifact("taxes")["rev"] == before + 1 and store.is_shared(store.get_artifact("taxes"))
+
+    assert store.set_folder_shared("Reports", False) == []
+    assert not store.is_shared(store.get_artifact("q3"))
+    assert store.set_shared("missing", True) is None
+    with pytest.raises(ValueError):
+        store.set_folder_shared("", True)
+
+
+def test_a_members_call_is_let_through_only_for_what_is_shared(hermes_home):
+    from tui_gateway import artifact_store as store, sharing
+
+    ada = {"id": "u-1", "username": "ada", "name": "Ada", "role": "member"}
+    store.set_artifact("q3", "markdown", "# Q3", category="Reports")
+    store.set_artifact("taxes", "markdown", "# Taxes", category="Finance")
+    store.set_folder_shared("Reports", True)
+
+    def check(method, **params):
+        return sharing.check_member_request(method, params, ada), params
+
+    assert check("artifact.list") == (None, {})
+    assert check("artifact.get", id="q3")[0] is None
+    # Private and missing read the same: a member cannot tell which.
+    assert check("artifact.get", id="taxes")[0] == check("artifact.get", id="nope")[0] == {
+        "code": 4004, "message": "artifact not found"}
+    for method, key in (("artifact.revisions", "id"), ("artifact.comment.list", "artifact_id")):
+        assert check(method, **{key: "taxes"})[0]["code"] == 4004
+        assert check(method, **{key: "q3"})[0] is None
+
+    # An edit is attributed to the member, whatever the client claimed.
+    problem, sent = check("artifact.set", id="q3", kind="markdown", content="# Q3!", updated_by="agent")
+    assert problem is None and sent["updated_by"] == "member:ada"
+    assert check("artifact.set", id="taxes", kind="markdown", content="x")[0]["code"] == 4004
+    # Not what wires a page to gateway-side handlers, and not where it is filed.
+    assert check("artifact.set", id="q3", kind="html", content="x", actions=[{"type": "intent"}])[0]["code"] == 4403
+    assert check("artifact.set", id="q3", kind="html", content="x", queries=[])[0]["code"] == 4403
+    assert check("artifact.set", id="q3", kind="markdown", content="x", category="Finance")[0]["code"] == 4403
+    assert check("artifact.set", id="q3", kind="markdown", content="x", category="reports")[0] is None
+    # A new one has to land somewhere shared.
+    assert check("artifact.set", id="new", kind="markdown", content="x")[0]["code"] == 4403
+    assert check("artifact.set", id="new", kind="markdown", content="x", category="Finance")[0]["code"] == 4403
+    assert check("artifact.set", id="new", kind="markdown", content="x", category="Reports")[0] is None
+
+    problem, sent = check("artifact.comment.add", artifact_id="q3", body="hm", author="owner")
+    assert problem is None and sent["author"] == "member:ada"
+    assert check("artifact.comment.resolve", artifact_id="q3", comment_id="c", resolved_by="agent")[1]["resolved_by"] == "member:ada"
+
+    assert check("artifact.delete", id="q3")[0]["code"] == 4403
+    assert sharing.check_member_request("artifact.get", None, ada)["code"] == 4004
+
+    def changed(**payload):
+        return sharing.member_may_receive_event("artifact.changed", payload)
+
+    assert changed(id="q3") and not changed(id="taxes") and not changed(id="q3", deleted=True)
+    assert sharing.member_may_receive_event("artifact.comment.changed", {"artifact_id": "q3"})
+    assert not sharing.member_may_receive_event("artifact.comment.changed", {"artifact_id": "taxes"})
+    assert not sharing.member_may_receive_event("artifact.query.changed", {"artifact_id": "q3"})
+
+
+@pytest.mark.asyncio
+async def test_a_member_sees_and_edits_shared_artifacts_and_cannot_tell_the_private_ones_exist(hermes_home):
+    from tui_gateway import artifact_store as store, forum_members as members
+
+    members.create_account("ada", "Ada", "correct horse")
+    store.set_artifact("q3", "markdown", "# Q3", title="Q3", category="Reports")
+    store.set_artifact("taxes", "markdown", "# My taxes", title="Taxes", category="Finance")
+    token = members.login("ada", "correct horse")[1]
+
+    async with TestClient(TestServer(_app())) as cli:
+        member = await _open(cli, token)
+        owner = await _open(cli, OWNER_KEY)
+
+        assert (await _rpc(member, "artifact.list"))["result"] == {"artifacts": [], "shared_folders": []}
+        assert (await _rpc(member, "artifact.get", {"id": "q3"}))["error"]["code"] == 4004
+
+        # Only the owner changes what is shared.
+        assert (await _rpc(member, "artifact.share_folder", {"category": "Finance"}))["error"]["code"] == 4403
+        assert (await _rpc(member, "artifact.share", {"id": "taxes", "shared": True}))["error"]["code"] == 4403
+        assert (await _rpc(owner, "artifact.share_folder", {"category": "Reports"}))["result"] == {
+            "shared_folders": ["Reports"]}
+
+        listed = (await _rpc(member, "artifact.list"))["result"]
+        assert [a["id"] for a in listed["artifacts"]] == ["q3"] and listed["artifacts"][0]["shared"] is True
+        assert "taxes" not in json.dumps(listed) and "Finance" not in json.dumps(listed)
+        assert (await _rpc(member, "artifact.get", {"id": "q3"}))["result"]["artifact"]["content"] == "# Q3"
+        assert (await _rpc(member, "artifact.get", {"id": "taxes"}))["error"] == {
+            "code": 4004, "message": "artifact not found"}
+        # The owner still sees everything, with what is shared marked.
+        everything = (await _rpc(owner, "artifact.list"))["result"]["artifacts"]
+        assert {a["id"]: a["shared"] for a in everything} == {"q3": True, "taxes": False}
+
+        edited = await _rpc(member, "artifact.set", {
+            "id": "q3", "kind": "markdown", "content": "# Q3, corrected", "updated_by": "agent"})
+        assert edited["result"]["artifact"]["updated_by"] == "member:ada"
+        assert store.get_artifact("q3")["content"] == "# Q3, corrected"
+        assert (await _rpc(member, "artifact.set", {
+            "id": "taxes", "kind": "markdown", "content": "gone"}))["error"]["code"] == 4004
+        assert store.get_artifact("taxes")["content"] == "# My taxes"
+        for method, params in (
+            ("artifact.delete", {"id": "q3"}), ("artifact.categorize", {"id": "q3", "category": "Finance"}),
+            ("artifact.action.invoke", {"artifact_id": "q3"}), ("artifact.query.invoke", {"artifact_id": "q3"}),
+        ):
+            assert (await _rpc(member, method, params))["error"]["code"] == 4403, method
+
+        # Sharing one private artifact reaches the member's socket; an edit to a private one does not.
+        await _rpc(owner, "artifact.set", {"id": "taxes", "kind": "markdown", "content": "# My taxes 2"})
+        await _rpc(owner, "artifact.share", {"id": "taxes", "shared": True})
+        frame = await _recv(member)
+        assert frame["params"]["type"] == "artifact.changed"
+        assert frame["params"]["payload"]["id"] == "taxes" and frame["params"]["payload"]["shared"] is True
+        await member.close()
+        await owner.close()

@@ -2078,8 +2078,20 @@ export interface ArtifactCategorizeParams {
   id?: string | null
   category?: string | null
 }
+export interface ArtifactShareParams {
+  id?: string | null
+  shared?: boolean | null
+}
+export interface ArtifactShareFolderParams {
+  category?: string | null
+  shared?: boolean | null
+}
+export interface ArtifactSharedFoldersResult {
+  shared_folders: string[]
+}
 export interface ArtifactListResult {
   artifacts: OpenModel[]
+  shared_folders?: string[] | null
 }
 export interface ArtifactDeletedResult {
   deleted: string
@@ -6771,6 +6783,9 @@ export interface ArchitectureChangedPayload {
   reason: string
   status?: string | null
 }
+export interface ArtifactSharedFoldersPayload {
+  shared_folders: string[]
+}
 export interface ArtifactChangedPayload {
   id: string
   kind?: string | null
@@ -6780,6 +6795,7 @@ export interface ArtifactChangedPayload {
   updated_by?: string | null
   deleted?: boolean | null
   category?: string | null
+  shared?: boolean | null
 }
 export interface ArtifactCommentChangedPayload {
   artifact_id: string
@@ -6867,6 +6883,10 @@ export interface RpcMethods {
   'artifact.revisions': { params: ArtifactIdParams; result: ArtifactRevisionsResult }
   /** Upsert a living artifact; appends a revision and emits artifact.changed. */
   'artifact.set': { params: ArtifactSetParams; result: ArtifactResult }
+  /** Share one artifact, keep it private, or let it follow its folder. Owner or admin. */
+  'artifact.share': { params: ArtifactShareParams; result: ArtifactResult }
+  /** Share a folder of artifacts, or stop sharing it. Owner or admin. */
+  'artifact.share_folder': { params: ArtifactShareFolderParams; result: ArtifactSharedFoldersResult }
   /** Enable/disable auto top-up with its threshold and reload amount (billing:manage). */
   'billing.auto_reload': { params: BillingAutoReloadParams; result: BillingMutationResult }
   /** Start a one-off top-up charge (billing:manage, idempotent). */
@@ -7558,6 +7578,8 @@ export const RPC_METHODS = [
   'artifact.revision',
   'artifact.revisions',
   'artifact.set',
+  'artifact.share',
+  'artifact.share_folder',
   'billing.auto_reload',
   'billing.charge',
   'billing.charge_status',
@@ -8092,6 +8114,8 @@ export interface BackendGatewayEventMap {
   'artifact.changed': ArtifactChangedPayload
   /** A comment on an artifact was added, resolved, reopened or deleted. */
   'artifact.comment.changed': ArtifactCommentChangedPayload
+  /** The set of shared artifact folders changed. */
+  'artifact.shared_folders.changed': ArtifactSharedFoldersPayload
   /** A /background side agent finished. */
   'background.complete': SideAgentCompletePayload
   /** Device-flow URL + code for the billing scope step-up; the client opens the browser. */
@@ -8261,6 +8285,7 @@ export const GATEWAY_EVENT_TYPES = [
   'architecture.changed',
   'artifact.changed',
   'artifact.comment.changed',
+  'artifact.shared_folders.changed',
   'background.complete',
   'billing.step_up.verification',
   'bot_relay.outbox.pending',

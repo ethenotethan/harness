@@ -369,6 +369,10 @@ def set_artifact(
             stored["queries"] = stored_queries
         if stored_category:
             stored["category"] = stored_category
+        # Whether it is shared is the owner's standing decision about the artifact, not
+        # part of a write: an edit carries it forward.
+        if isinstance((existing or {}).get("share"), bool):
+            stored["share"] = existing["share"]
 
         index[artifact_id] = stored
         _write_json(_index_file(), index)
@@ -409,6 +413,68 @@ def set_category(artifact_id: str, category: Optional[str]) -> Optional[dict]:
             stored.pop("category", None)
         _write_json(_index_file(), index)
         return stored
+
+
+# ── Sharing ──────────────────────────────────────────────────────────────
+# An artifact is private unless it is shared: because its folder (category) is
+# a shared folder, or because it is marked shared itself. The mark on the
+# artifact wins either way, so one item can be held back from a shared folder
+# or shared out of a private one. Sharing is who may see and edit an artifact
+# besides the gateway's owner (tui_gateway/sharing.py); it is metadata, like
+# the category: no revision, ``rev`` and ``updated_at`` untouched.
+
+
+def _shared_folders_file() -> Path:
+    return _artifacts_dir() / "shared_folders.json"
+
+
+def shared_folders() -> list[str]:
+    """The folders whose artifacts are shared, by name."""
+    names = _read_json(_shared_folders_file(), [])
+    return sorted((n for n in names if isinstance(n, str) and n), key=str.casefold) if isinstance(names, list) else []
+
+
+def set_folder_shared(category, shared: bool) -> list[str]:
+    """Share a folder, or stop sharing it. Names match without case, as
+    categories do. Returns the shared folders afterwards."""
+    name = normalize_category(category)
+    if not name:
+        raise ValueError("a folder name is required")
+    with _lock:
+        kept = [n for n in shared_folders() if n.casefold() != name.casefold()]
+        if shared:
+            kept.append(name)
+        _write_json(_shared_folders_file(), sorted(kept, key=str.casefold))
+    return shared_folders()
+
+
+def set_shared(artifact_id: str, shared: Optional[bool]) -> Optional[dict]:
+    """Mark one artifact shared (True) or private (False) whatever its folder,
+    or let it follow its folder again (None). Returns the stored artifact, or
+    None when the id is unknown."""
+    artifact_id = (artifact_id or "").strip()
+    with _lock:
+        index = _read_json(_index_file(), {})
+        stored = index.get(artifact_id)
+        if stored is None:
+            return None
+        if shared is None:
+            stored.pop("share", None)
+        else:
+            stored["share"] = bool(shared)
+        _write_json(_index_file(), index)
+        return stored
+
+
+def is_shared(artifact: Optional[dict], folders: Optional[list[str]] = None) -> bool:
+    """Whether an artifact is shared: its own mark if it has one, else its folder's."""
+    if not isinstance(artifact, dict):
+        return False
+    if isinstance(artifact.get("share"), bool):
+        return artifact["share"]
+    category = (artifact.get("category") or "").casefold()
+    names = shared_folders() if folders is None else folders
+    return bool(category) and any(n.casefold() == category for n in names)
 
 
 def list_categories() -> list[dict]:

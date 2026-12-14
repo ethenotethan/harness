@@ -424,7 +424,12 @@ def is_restricted(member) -> bool:
 
 
 def member_may_call(method) -> bool:
-    return isinstance(method, str) and (method.startswith("forum.") or method == "gateway.capabilities")
+    """The forum, the capability probe, and the shared surfaces (each call to
+    those is then checked against what is shared: tui_gateway/sharing.py)."""
+    from tui_gateway import sharing
+
+    return isinstance(method, str) and (
+        method.startswith("forum.") or method == "gateway.capabilities" or sharing.member_may_call(method))
 
 
 def member_may_receive(frame) -> bool:
@@ -440,4 +445,10 @@ def member_may_receive(frame) -> bool:
         return False
     params = frame.get("params")
     kind = params.get("type") if isinstance(params, dict) else None
-    return isinstance(kind, str) and (kind.startswith("forum.") or kind == "gateway.ready")
+    if not isinstance(kind, str):
+        return False
+    if kind.startswith("forum.") or kind == "gateway.ready":
+        return True
+    from tui_gateway import sharing
+
+    return sharing.member_may_receive_event(kind, params.get("payload"))
