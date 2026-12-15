@@ -1,18 +1,22 @@
-"""Scheduled review evidence through the normal daemon's owner WebSocket."""
+"""Scheduled review evidence through the authenticated owner WebSocket."""
+from contextlib import closing
 import json
 import socket
+import sqlite3
+import stat
 import threading
 
 import pytest
 
 from hermes_state import SessionDB
 from tests.tui_gateway import test_commitment_idle as idle_fixture
-from tests.tui_gateway.test_commitment_follow_rpc import owner_socket
+from tests.tui_gateway.test_commitment_follow_rpc import owner_socket, portal_gateway
 from tests.tui_gateway.test_commitment_idle import (
     _completed_polls, _observe_idle_polls, idle_daemon,
 )
 from tests.waiting import wait_until
 from tui_gateway import forum_members
+from tui_gateway.commitments import CommitmentStore
 
 followed = idle_fixture.followed
 inference = idle_fixture.inference
@@ -32,6 +36,66 @@ def _ledger(call, **scope):
     reply = call('commitments.list', **scope)
     assert 'result' in reply, reply
     return reply['result']
+
+
+def test_scoped_activity_rejects_invalid_source_params(tmp_path):
+    home = tmp_path / 'commitment-e2e-activity-validation'
+    home.mkdir()
+    boundary, oversized = 'x' * 256, 'x' * 257
+    with SessionDB(db_path=home / 'state.db') as db:
+        for source in (boundary, oversized):
+            db.create_session(source, 'desktop')
+    with portal_gateway(home) as url, owner_socket(url) as call:
+        assert 'idle_attempts' in _ledger(call, source_session_id=boundary)
+        assert 'idle_attempts' not in _ledger(call)
+        assert 'idle_attempts' not in _ledger(call, source_session_id=None)
+        for value in (True, 12, [], {}, '', ' ', oversized):
+            reply = call('commitments.list', source_session_id=value)
+            assert 'result' not in reply and reply['error']['code'] == 4001, (value, reply)
+
+
+def test_scoped_activity_does_not_create_missing_databases(tmp_path):
+    home = tmp_path / 'commitment-e2e-activity-empty'
+    ledger = home / 'commitments.sqlite3'
+    state = home / 'state.db'
+    with portal_gateway(home) as url, owner_socket(url) as call:
+        assert not ledger.exists()
+        assert _ledger(call, source_session_id='commitment-source-a') == dict(
+            supported=True, commitments=[], reminders=[], progress_updates=[], idle_attempts=[],
+        )
+        assert not ledger.exists(), 'scoped read created the missing ledger'
+
+        # The fixture closed its writer before declaring readiness.
+        state.unlink()
+        reply = call('commitments.list', source_session_id='commitment-source-a')
+        assert 'result' not in reply and reply['error']['code'] == 4001, reply
+        assert not state.exists(), 'scoped read created the missing session database'
+        assert not ledger.exists()
+
+
+@pytest.mark.platforms('linux', 'macos')
+def test_scoped_activity_reads_legacy_ledger_without_changing_databases(tmp_path):
+    home = tmp_path / 'commitment-e2e-activity-legacy'
+    source = 'commitment-source-a'
+    store = CommitmentStore(home)
+    item = store.capture(source, 'Build a legacy timer')
+    assert item is not None
+    # Model a ledger from before scheduled review dispatch evidence existed.
+    with closing(sqlite3.connect(store.path)) as db:
+        db.execute('DROP TABLE commitment_idle_dispatches')
+    with portal_gateway(home) as url, owner_socket(url) as call:
+        paths = (store.path, home / 'state.db')
+        for path in paths:
+            path.chmod(0o400)
+
+        def files():
+            return [(stat.S_IMODE(path.stat().st_mode), path.read_bytes()) for path in paths]
+
+        before = files()
+        assert _ledger(call, source_session_id=source) == dict(
+            supported=True, commitments=[item], reminders=[], progress_updates=[], idle_attempts=[],
+        )
+        assert files() == before
 
 
 @pytest.mark.platforms('linux', 'macos')

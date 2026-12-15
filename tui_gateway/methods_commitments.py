@@ -11,19 +11,32 @@ _profile_scoped = _registry.profile_scoped
 def commitment_list(rid, params):
     from tui_gateway.commitments import CommitmentStore
     if (source := params.get("source_session_id")) is not None:
-        from hermes_state import SessionDB
+        from contextlib import closing
+        import sqlite3
+        from hermes_state_holders import read_only_db_uri
 
         home = getattr(current_transport(), "commitment_owner_home", None)
         if home is None:
             return _err(rid, 4403, "scheduled review Activity requires an authenticated Portal owner")
-        if not source.strip():
-            return _err(rid, 4001, "source_session_id must be nonblank")
-        with SessionDB(db_path=home / "state.db") as db:
-            row = db.get_session(source)
-        if (row is None or row["source"] not in {"desktop", "gui"}
-                or row["chat_type"] not in {None, "dm"} or row["parent_session_id"] is not None):
+        if not isinstance(source, str) or not source.strip() or len(source) > 256:
+            return _err(rid, 4001, "source_session_id must be nonblank and at most 256 characters")
+        path = home / "state.db"
+        row = None
+        try:
+            with closing(sqlite3.connect(read_only_db_uri(path), uri=True, timeout=2)) as db:
+                # Fail closed if an old schema cannot establish private-root identity.
+                columns = {column[1] for column in db.execute('PRAGMA table_info(sessions)')}
+                if {"id", "source", "chat_type", "parent_session_id"} <= columns:
+                    row = db.execute(
+                        'SELECT source, chat_type, parent_session_id FROM sessions WHERE id = ?', (source,),
+                    ).fetchone()
+        except sqlite3.OperationalError as exc:
+            if exc.sqlite_errorcode != sqlite3.SQLITE_CANTOPEN or path.exists():
+                raise
+        if (row is None or row[0] not in {"desktop", "gui"}
+                or row[1] not in {None, "dm"} or row[2] is not None):
             return _err(rid, 4001, "private native source session not found")
-        return _ok(rid, {"supported": True, **CommitmentStore(home).origin_snapshot(source)})
+        return _ok(rid, {"supported": True, **CommitmentStore.origin_snapshot(home, source)})
     store = CommitmentStore(get_hermes_home())
     store.sweep()
     return _ok(rid, {"supported": True, "commitments": store.list(), "reminders": store.reminders(),

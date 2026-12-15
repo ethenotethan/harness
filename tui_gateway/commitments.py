@@ -5,7 +5,7 @@ inbox records, not transient push events, so reconnect/restart cannot lose them.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import hashlib
 import json
 from pathlib import Path
@@ -367,27 +367,45 @@ class CommitmentStore:
                 WHERE id = ? AND commitment_id = ? AND source_session_id = ? AND finished_at IS NULL
             ''', (time.time(), outcome, claim.update_id, claim.commitment_id, claim.source_session_id))
 
-    def origin_snapshot(self, source):
-        """Read one origin-only snapshot; associations do not transfer Activity."""
-        with self.connection() as db:
+    @staticmethod
+    def origin_snapshot(home: Path, source: str):
+        """Read one origin-only snapshot without initializing or upgrading the ledger."""
+        from hermes_state_holders import read_only_db_uri
+
+        path = home / 'commitments.sqlite3'
+        try:
+            db = sqlite3.connect(read_only_db_uri(path), uri=True, timeout=10)
+        except sqlite3.OperationalError as exc:
+            if exc.sqlite_errorcode != sqlite3.SQLITE_CANTOPEN or path.exists():
+                raise
+            return dict(commitments=[], reminders=[], progress_updates=[], idle_attempts=[])
+
+        with closing(db):
+            db.row_factory = sqlite3.Row
             db.execute('BEGIN')
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+
+            def rows(sql, *required):
+                # Optional tables may not exist until a writer upgrades an older ledger.
+                return db.execute(sql, (source,)) if tables.issuperset(required) else ()
+
             return {
-                'commitments': [json.loads(row[0]) for row in db.execute('''
+                'commitments': [json.loads(row[0]) for row in rows('''
                     SELECT body FROM commitments WHERE source_session_id = ? ORDER BY rowid DESC
-                ''', (source,))],
-                'reminders': [dict(row) for row in db.execute('''
+                ''', 'commitments')],
+                'reminders': [dict(row) for row in rows('''
                     SELECT r.* FROM commitment_reminders r JOIN commitments c ON c.id = r.commitment_id
                     WHERE c.source_session_id = ? ORDER BY r.created_at
-                ''', (source,))],
-                'progress_updates': [dict(row) for row in db.execute('''
+                ''', 'commitments', 'commitment_reminders')],
+                'progress_updates': [dict(row) for row in rows('''
                     SELECT * FROM commitment_progress_updates WHERE source_session_id = ? ORDER BY rowid
-                ''', (source,))],
-                'idle_attempts': [dict(row) for row in db.execute('''
+                ''', 'commitment_progress_updates')],
+                'idle_attempts': [dict(row) for row in rows('''
                     SELECT d.*, p.update_id AS progress_update_id FROM commitment_idle_dispatches d
                     LEFT JOIN commitment_progress_updates p ON p.commitment_id = d.commitment_id
                         AND p.source_session_id = d.source_session_id AND p.update_id = d.id
                     WHERE d.source_session_id = ? ORDER BY d.started_at DESC, d.id DESC LIMIT 100
-                ''', (source,))],
+                ''', 'commitment_idle_dispatches', 'commitment_progress_updates')],
             }
 
     def publish_progress(self, commitment_id, source_session_id, update_id, text):
