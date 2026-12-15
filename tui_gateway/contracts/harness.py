@@ -10,6 +10,8 @@ producer can extend them without tripping the strict gate.
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import Field, StrictInt
 
 from .base import JsonValue, Params, Payload, Result
@@ -1244,6 +1246,18 @@ class CommitmentIDParams(Params):
     commitment_id: str
 
 
+class CommitmentReconcileParams(Params):
+    commitment_id: str = Field(min_length=1, max_length=128)
+    revision: int = Field(strict=True, ge=1, le=9007199254740991)
+
+
+class CommitmentAssociateParams(CommitmentReconcileParams):
+    source_session_id: str = Field(min_length=1, max_length=256)
+    project_key: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,79}$")
+    outcome_key: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,79}$")
+    pull_requests: list[str] = Field(default_factory=list, max_length=8)
+
+
 class CommitmentProgressParams(Params):
     commitment_id: str = Field(min_length=1, max_length=128)
     source_session_id: str = Field(min_length=1, max_length=256)
@@ -1259,11 +1273,27 @@ class CommitmentProgressResult(Result):
     progress_update: CommitmentProgressUpdate
 
 
+class CommitmentListParams(Params):
+    source_session_id: str | None = Field(default=None, min_length=1, max_length=256)
+
+
+class CommitmentIdleAttempt(Result):
+    id: str
+    commitment_id: str
+    source_session_id: str
+    due: float
+    started_at: float
+    finished_at: float | None
+    state: Literal['dispatched', 'finished_without_progress', 'progress_published', 'authorization_lost', 'failed']
+    progress_update_id: str | None
+
+
 class CommitmentListResult(Result):
     supported: bool
     commitments: list[OpenModel]
     reminders: list[OpenModel]
     progress_updates: list[CommitmentProgressUpdate]
+    idle_attempts: list[CommitmentIdleAttempt] | None = None
 
 
 class CommitmentItemResult(Result):
@@ -1307,8 +1337,8 @@ method("commitments.push.set_mute", params=CommitmentPushMuteParams, result=Comm
        doc="Mute or unmute future private alerts without changing in-thread delivery.")
 
 
-method("commitments.list", params=Params, result=CommitmentListResult,
-       doc="Durable commitments, due reminders, and explicit progress updates for this profile.")
+method("commitments.list", params=CommitmentListParams, result=CommitmentListResult,
+       doc="Profile ledger; with an exact owner private source, an origin-only snapshot including scheduled review Activity.")
 method("commitments.publish_progress", params=CommitmentProgressParams, result=CommitmentProgressResult,
        doc="Publish a durable idempotent progress update to a commitment's exact private native source.")
 method("commitments.capture", params=CommitmentCaptureParams, result=CommitmentItemResult,
@@ -1317,6 +1347,10 @@ method("commitments.update", params=CommitmentUpdateParams, result=CommitmentIte
        doc="Revision-fenced commitment edits; evidence is required to close.")
 method("commitments.history", params=CommitmentIDParams, result=CommitmentHistoryResult,
        doc="Immutable revision history for a durable commitment.")
+method("commitments.associate", params=CommitmentAssociateParams, result=CommitmentItemResult,
+       doc="Owner-only revision-fenced association of a private root and PRs with an explicit project/outcome.")
+method("commitments.reconcile", params=CommitmentReconcileParams, result=CommitmentItemResult,
+       doc="Owner-only refresh of observed GitHub pull request and check evidence; never closes a commitment.")
 method("commitments.follow.get", params=CommitmentFollowParams, result=CommitmentFollowResult,
        doc="Read the Portal owner's follow consent for this commitment and exact private source.")
 method("commitments.follow.opt_in", params=CommitmentFollowChangeParams, result=CommitmentFollowResult,

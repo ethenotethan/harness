@@ -14,11 +14,24 @@ from tests.waiting import wait_until
 
 
 @contextmanager
-def portal_gateway(home):
+def portal_gateway(home, *, prepare=None):
     script = Path(__file__).resolve().parents[2] / "scripts/commitments_e2e_gateway.py"
+    command = [sys.executable, str(script)]
+    if prepare is not None:
+        module, function, *values = prepare
+        command = [sys.executable, "-c", """
+import importlib, runpy, sys
+script, module, name, count = sys.argv[1:5]
+end = 5 + int(count)
+values = sys.argv[5:end]
+del sys.argv[1:end]
+def prepare(home):
+    getattr(importlib.import_module(module), name)(home, *values)
+runpy.run_path(script)['main'](prepare=prepare)
+""", str(script), module, function, str(len(values)), *values]
     log = home.parent / "portal.log"
     with log.open("wb") as output, subprocess.Popen(
-        [sys.executable, str(script), "--home", str(home), "--port", "0", "--portal-auth"],
+        [*command, "--home", str(home), "--port", "0", "--portal-auth"],
         stdout=output, stderr=subprocess.STDOUT,
     ) as process:
         def listening_port():

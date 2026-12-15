@@ -649,7 +649,7 @@ def _persist_session_row_for_submit(rid, session, text=None, display_kind=None, 
             if capture_commitment:
                 from tui_gateway.commitments import CommitmentStore
                 home = session.get("profile_home") or get_hermes_home()
-                CommitmentStore(home).capture(session["session_key"], text)
+                CommitmentStore(home).capture(session["session_key"], text, automatic=True)
             return None
     except Exception as exc:
         failure = describe_storage_failure(exc)

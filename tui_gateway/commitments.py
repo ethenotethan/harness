@@ -5,7 +5,7 @@ inbox records, not transient push events, so reconnect/restart cannot lose them.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import hashlib
 import json
 from pathlib import Path
@@ -20,10 +20,15 @@ TEXT_FIELDS = frozenset({"desired_result", "completion_evidence", "completion_cr
 EDITABLE = TEXT_FIELDS | {"status", "revisit_at"}
 _ACTION = re.compile(r"^(?:please\s+)?(?:build|implement|fix|create|write|find|research|prepare|send|schedule|book|test|review|make|help me)\b", re.IGNORECASE)
 _FOLLOWUP = re.compile(r"^(?:continue|resume|try again|keep going|yes|do it)[.!\s]*$", re.IGNORECASE)
+_DELIVERY = re.compile(r"^(?:please\s+)?send\b", re.IGNORECASE)
 
 
 class FollowRevisionConflict(ValueError):
     """A different follow decision superseded the caller's snapshot."""
+
+
+class AssociationConflict(ValueError):
+    """The Commitment revision or explicit project/outcome binding changed."""
 
 
 @dataclass(frozen=True)
@@ -49,6 +54,9 @@ class CommitmentStore:
                 CREATE TABLE IF NOT EXISTS commitment_history (
                     commitment_id TEXT NOT NULL, revision INTEGER NOT NULL,
                     body TEXT NOT NULL, PRIMARY KEY(commitment_id, revision));
+                CREATE TABLE IF NOT EXISTS commitment_outcomes (
+                    project_key TEXT NOT NULL, outcome_key TEXT NOT NULL, commitment_id TEXT NOT NULL UNIQUE,
+                    PRIMARY KEY(project_key, outcome_key));
                 CREATE TABLE IF NOT EXISTS commitment_reminders (
                     commitment_id TEXT NOT NULL, due REAL NOT NULL, created_at REAL NOT NULL,
                     PRIMARY KEY(commitment_id, due));
@@ -63,6 +71,13 @@ class CommitmentStore:
                 CREATE TABLE IF NOT EXISTS commitment_idle_attempts (
                     commitment_id TEXT NOT NULL, due REAL NOT NULL, update_id TEXT NOT NULL,
                     PRIMARY KEY(commitment_id, due));
+                CREATE TABLE IF NOT EXISTS commitment_idle_dispatches (
+                    id TEXT PRIMARY KEY, commitment_id TEXT NOT NULL, source_session_id TEXT NOT NULL,
+                    due REAL NOT NULL, started_at REAL NOT NULL, finished_at REAL,
+                    state TEXT NOT NULL CHECK(state IN ('dispatched', 'finished_without_progress',
+                        'progress_published', 'authorization_lost', 'failed')));
+                CREATE INDEX IF NOT EXISTS commitment_idle_dispatches_source
+                    ON commitment_idle_dispatches(source_session_id, started_at DESC, id DESC);
                 CREATE TABLE IF NOT EXISTS commitment_push_mute (
                     commitment_id TEXT PRIMARY KEY, muted INTEGER NOT NULL, revision INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS commitment_push_pending (
@@ -104,12 +119,16 @@ class CommitmentStore:
         db.execute("UPDATE commitments SET revision=?,body=? WHERE id=?", (item["revision"], body, item["commitment_id"]))
         db.execute("INSERT INTO commitment_history VALUES (?,?,?)", (item["commitment_id"], item["revision"], body))
 
-    def capture(self, source_session_id: str, prompt: str):
+    def capture(self, source_session_id: str, prompt: str, *, automatic: bool = False):
         if not isinstance(source_session_id, str) or not source_session_id.strip():
             raise ValueError("source_session_id required")
         if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 100000:
             raise ValueError("prompt must contain 1–100000 characters")
         text = prompt.strip()
+        # Delivery is an execution request, not evidence of unfinished work.
+        # Explicit capture remains available when delivery itself is the outcome.
+        if automatic and _DELIVERY.match(text):
+            return None
         fingerprint = hashlib.sha256(" ".join(text.lower().split()).encode()).hexdigest()
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -183,6 +202,70 @@ class CommitmentStore:
             self._get(db, commitment_id)
             return [json.loads(row[0]) for row in db.execute("SELECT body FROM commitment_history WHERE commitment_id=? ORDER BY revision", (commitment_id,))]
 
+    @staticmethod
+    def _check_association_revision(item, revision):
+        if type(revision) is not int or item["revision"] != revision:
+            raise AssociationConflict("revision conflict; refresh before editing")
+        if item["status"] in {"closed", "dropped"}:
+            raise ValueError("cannot associate or reconcile a terminal commitment")
+
+    def _save_association_change(self, db, item, changes):
+        if any(key not in item or item[key] != value for key, value in changes.items()):
+            item.update(changes, revision=item["revision"] + 1, updated_at=time.time())
+            self._save(db, item)
+        return item
+
+    def associate(self, cid, revision, source, project, outcome, pull_requests):
+        from tui_gateway.commitment_github import MAX_PULL_REQUESTS, pull_url
+
+        links = {pull_url(url) for url in pull_requests}
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            item = self._get(db, cid)
+            self._check_association_revision(item, revision)
+            if "project_key" in item and (item["project_key"], item["outcome_key"]) != (project, outcome):
+                raise AssociationConflict("commitment already has a different project/outcome")
+            binding = db.execute("SELECT commitment_id FROM commitment_outcomes WHERE project_key=? AND outcome_key=?",
+                                 (project, outcome)).fetchone()
+            if binding is not None and binding[0] != cid:
+                raise AssociationConflict(f"project/outcome already belongs to commitment {binding[0]}")
+            db.execute("INSERT OR IGNORE INTO commitment_outcomes VALUES (?,?,?)", (project, outcome, cid))
+            prior_links = item.get("pull_requests", [])
+            all_links = sorted(set(prior_links) | links)
+            primary = item["source_session_id"]
+            sources = [primary, *sorted((set(item.get("source_session_ids", [])) | {source}) - {primary})]
+            if len(sources) > 16 or len(all_links) > MAX_PULL_REQUESTS:
+                raise ValueError("too many associated sources or pull requests")
+            by_source = item.get("source_pull_requests", {})
+            if links:
+                by_source = {**by_source, source: sorted(set(by_source.get(source, [])) | links)}
+            changes = dict(
+                project_key=project, outcome_key=outcome, source_session_ids=sources,
+                pull_requests=all_links, source_pull_requests=by_source,
+            )
+            if prior_links != all_links and "github_observations" in item:
+                changes.update(github_observations=[], github_observed_at=None,
+                               blocker="GitHub evidence needs refresh",
+                               next_action="Reconcile all associated pull requests", next_actor="user")
+            return self._save_association_change(db, item, changes)
+
+    def reconcile(self, cid, revision):
+        from tui_gateway.commitment_github import next_step, observe
+
+        item = self.get(cid)
+        self._check_association_revision(item, revision)
+        if not item.get("pull_requests"):
+            raise ValueError("associate pull requests before reconciling")
+        observations = observe(item["pull_requests"])
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            item = self._get(db, cid)
+            self._check_association_revision(item, revision)
+            changes = {"github_observations": observations, **next_step(observations)}
+            if observations != item.get("github_observations"):
+                changes["github_observed_at"] = time.time()
+            return self._save_association_change(db, item, changes)
+
     def reminders(self):
         with self.connection() as db:
             return [dict(row) for row in db.execute("SELECT * FROM commitment_reminders ORDER BY created_at")]
@@ -253,6 +336,77 @@ class CommitmentStore:
         with self.connection() as db:
             db.execute('BEGIN')
             return self._idle_claim_current(db, self._get(db, claim.commitment_id), claim)
+
+    def start_idle_dispatch(self, claim: IdleClaim, *, still_available):
+        """Commit evidence at scheduled runner admission, not at reservation."""
+        with self.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            item = self._get(db, claim.commitment_id)
+            if not self._idle_claim_current(db, item, claim) or not still_available():
+                return False
+            return bool(db.execute('''
+                INSERT OR IGNORE INTO commitment_idle_dispatches
+                    (id, commitment_id, source_session_id, due, started_at, state)
+                VALUES (?, ?, ?, ?, ?, 'dispatched')
+            ''', (claim.update_id, claim.commitment_id, claim.source_session_id, claim.due, time.time())).rowcount)
+
+    def finish_idle_dispatch(self, claim: IdleClaim, *, completed, source_available):
+        with self.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            authorized = source_available and self._idle_claim_current(db, self._get(db, claim.commitment_id), claim)
+            outcome = ('authorization_lost' if not authorized else
+                       'finished_without_progress' if completed else 'failed')
+            db.execute('''
+                UPDATE commitment_idle_dispatches
+                SET finished_at = MAX(started_at, ?), state = CASE
+                    WHEN EXISTS (SELECT 1 FROM commitment_progress_updates p
+                        WHERE p.commitment_id = commitment_idle_dispatches.commitment_id
+                          AND p.source_session_id = commitment_idle_dispatches.source_session_id
+                          AND p.update_id = commitment_idle_dispatches.id) THEN 'progress_published'
+                    ELSE ? END
+                WHERE id = ? AND commitment_id = ? AND source_session_id = ? AND finished_at IS NULL
+            ''', (time.time(), outcome, claim.update_id, claim.commitment_id, claim.source_session_id))
+
+    @staticmethod
+    def origin_snapshot(home: Path, source: str):
+        """Read one origin-only snapshot without initializing or upgrading the ledger."""
+        from hermes_state_holders import read_only_db_uri
+
+        path = home / 'commitments.sqlite3'
+        try:
+            db = sqlite3.connect(read_only_db_uri(path), uri=True, timeout=10)
+        except sqlite3.OperationalError as exc:
+            if exc.sqlite_errorcode != sqlite3.SQLITE_CANTOPEN or path.exists():
+                raise
+            return dict(commitments=[], reminders=[], progress_updates=[], idle_attempts=[])
+
+        with closing(db):
+            db.row_factory = sqlite3.Row
+            db.execute('BEGIN')
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+
+            def rows(sql, *required):
+                # Optional tables may not exist until a writer upgrades an older ledger.
+                return db.execute(sql, (source,)) if tables.issuperset(required) else ()
+
+            return {
+                'commitments': [json.loads(row[0]) for row in rows('''
+                    SELECT body FROM commitments WHERE source_session_id = ? ORDER BY rowid DESC
+                ''', 'commitments')],
+                'reminders': [dict(row) for row in rows('''
+                    SELECT r.* FROM commitment_reminders r JOIN commitments c ON c.id = r.commitment_id
+                    WHERE c.source_session_id = ? ORDER BY r.created_at
+                ''', 'commitments', 'commitment_reminders')],
+                'progress_updates': [dict(row) for row in rows('''
+                    SELECT * FROM commitment_progress_updates WHERE source_session_id = ? ORDER BY rowid
+                ''', 'commitment_progress_updates')],
+                'idle_attempts': [dict(row) for row in rows('''
+                    SELECT d.*, p.update_id AS progress_update_id FROM commitment_idle_dispatches d
+                    LEFT JOIN commitment_progress_updates p ON p.commitment_id = d.commitment_id
+                        AND p.source_session_id = d.source_session_id AND p.update_id = d.id
+                    WHERE d.source_session_id = ? ORDER BY d.started_at DESC, d.id DESC LIMIT 100
+                ''', 'commitment_idle_dispatches', 'commitment_progress_updates')],
+            }
 
     def publish_progress(self, commitment_id, source_session_id, update_id, text):
         if isinstance(update_id, str) and update_id.startswith('idle-'):

@@ -2549,11 +2549,15 @@ export interface CommitmentPushMuteParams {
   source_session_id: string
   muted: boolean
 }
+export interface CommitmentListParams {
+  source_session_id?: string | null
+}
 export interface CommitmentListResult {
   supported: boolean
   commitments: OpenModel[]
   reminders: OpenModel[]
   progress_updates: CommitmentProgressUpdate[]
+  idle_attempts?: CommitmentIdleAttempt[] | null
 }
 export interface CommitmentProgressUpdate {
   commitment_id: string
@@ -2561,6 +2565,16 @@ export interface CommitmentProgressUpdate {
   update_id: string
   text: string
   created_at: number
+}
+export interface CommitmentIdleAttempt {
+  id: string
+  commitment_id: string
+  source_session_id: string
+  due: number
+  started_at: number
+  finished_at: number | null
+  state: 'dispatched' | 'finished_without_progress' | 'progress_published' | 'authorization_lost' | 'failed'
+  progress_update_id: string | null
 }
 export interface CommitmentProgressParams {
   commitment_id: string
@@ -2589,6 +2603,18 @@ export interface CommitmentIDParams {
 }
 export interface CommitmentHistoryResult {
   history: OpenModel[]
+}
+export interface CommitmentAssociateParams {
+  commitment_id: string
+  revision: number
+  source_session_id: string
+  project_key: string
+  outcome_key: string
+  pull_requests?: string[]
+}
+export interface CommitmentReconcileParams {
+  commitment_id: string
+  revision: number
 }
 export interface CommitmentFollowResult {
   follow: CommitmentFollowDecision
@@ -6905,6 +6931,8 @@ export interface RpcMethods {
   'command.resolve': { params: CommandResolveParams; result: CommandResolveResult }
   /** Categorized slash metadata (registry, quick, plugin, skill) for completion menus. */
   'commands.catalog': { params: CommandsCatalogParams; result: CommandsCatalogResult }
+  /** Owner-only revision-fenced association of a private root and PRs with an explicit project/outcome. */
+  'commitments.associate': { params: CommitmentAssociateParams; result: CommitmentItemResult }
   /** Infer an editable commitment from an actionable prompt, or reuse an existing commitment. */
   'commitments.capture': { params: CommitmentCaptureParams; result: CommitmentItemResult }
   /** Read the Portal owner's follow consent for this commitment and exact private source. */
@@ -6915,14 +6943,16 @@ export interface RpcMethods {
   'commitments.follow.revoke': { params: CommitmentFollowChangeParams; result: CommitmentFollowResult }
   /** Immutable revision history for a durable commitment. */
   'commitments.history': { params: CommitmentIDParams; result: CommitmentHistoryResult }
-  /** Durable commitments, due reminders, and explicit progress updates for this profile. */
-  'commitments.list': { params: Params; result: CommitmentListResult }
+  /** Profile ledger; with an exact owner private source, an origin-only snapshot including scheduled review Activity. */
+  'commitments.list': { params: CommitmentListParams; result: CommitmentListResult }
   /** Publish a durable idempotent progress update to a commitment's exact private native source. */
   'commitments.publish_progress': { params: CommitmentProgressParams; result: CommitmentProgressResult }
   /** Read private Commitment push mute without changing follow consent. */
   'commitments.push.get_mute': { params: CommitmentFollowParams; result: CommitmentPushMuteResult }
   /** Mute or unmute future private alerts without changing in-thread delivery. */
   'commitments.push.set_mute': { params: CommitmentPushMuteParams; result: CommitmentPushMuteResult }
+  /** Owner-only refresh of observed GitHub pull request and check evidence; never closes a commitment. */
+  'commitments.reconcile': { params: CommitmentReconcileParams; result: CommitmentItemResult }
   /** Revision-fenced commitment edits; evidence is required to close. */
   'commitments.update': { params: CommitmentUpdateParams; result: CommitmentItemResult }
   /** Path / @-reference completions for the composer (files, folders, profiles, plugin providers). */
@@ -7577,6 +7607,7 @@ export const RPC_METHODS = [
   'command.dispatch',
   'command.resolve',
   'commands.catalog',
+  'commitments.associate',
   'commitments.capture',
   'commitments.follow.get',
   'commitments.follow.opt_in',
@@ -7586,6 +7617,7 @@ export const RPC_METHODS = [
   'commitments.publish_progress',
   'commitments.push.get_mute',
   'commitments.push.set_mute',
+  'commitments.reconcile',
   'commitments.update',
   'complete.path',
   'complete.slash',
