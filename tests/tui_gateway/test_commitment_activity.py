@@ -49,7 +49,7 @@ def test_scoped_activity_rejects_invalid_source_params(tmp_path):
         assert 'idle_attempts' in _ledger(call, source_session_id=boundary)
         assert 'idle_attempts' not in _ledger(call)
         assert 'idle_attempts' not in _ledger(call, source_session_id=None)
-        for value in (True, 12, [], {}, '', ' ', oversized):
+        for value in (True, 12, [], {}, '', ' ', oversized, 'root\ud800', 'root\udc00'):
             reply = call('commitments.list', source_session_id=value)
             assert 'result' not in reply and reply['error']['code'] == 4001, (value, reply)
 

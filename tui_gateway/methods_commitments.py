@@ -20,6 +20,10 @@ def commitment_list(rid, params):
             return _err(rid, 4403, "scheduled review Activity requires an authenticated Portal owner")
         if not isinstance(source, str) or not source.strip() or len(source) > 256:
             return _err(rid, 4001, "source_session_id must be nonblank and at most 256 characters")
+        try:
+            source.encode("utf-8")
+        except UnicodeEncodeError:
+            return _err(rid, 4001, "source_session_id must be valid Unicode")
         path = home / "state.db"
         row = None
         try:
