@@ -71,6 +71,13 @@ class CommitmentStore:
                 CREATE TABLE IF NOT EXISTS commitment_idle_attempts (
                     commitment_id TEXT NOT NULL, due REAL NOT NULL, update_id TEXT NOT NULL,
                     PRIMARY KEY(commitment_id, due));
+                CREATE TABLE IF NOT EXISTS commitment_idle_dispatches (
+                    id TEXT PRIMARY KEY, commitment_id TEXT NOT NULL, source_session_id TEXT NOT NULL,
+                    due REAL NOT NULL, started_at REAL NOT NULL, finished_at REAL,
+                    state TEXT NOT NULL CHECK(state IN ('dispatched', 'finished_without_progress',
+                        'progress_published', 'authorization_lost', 'failed')));
+                CREATE INDEX IF NOT EXISTS commitment_idle_dispatches_source
+                    ON commitment_idle_dispatches(source_session_id, started_at DESC, id DESC);
                 CREATE TABLE IF NOT EXISTS commitment_push_mute (
                     commitment_id TEXT PRIMARY KEY, muted INTEGER NOT NULL, revision INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS commitment_push_pending (
@@ -329,6 +336,59 @@ class CommitmentStore:
         with self.connection() as db:
             db.execute('BEGIN')
             return self._idle_claim_current(db, self._get(db, claim.commitment_id), claim)
+
+    def start_idle_dispatch(self, claim: IdleClaim, *, still_available):
+        """Commit evidence at scheduled runner admission, not at reservation."""
+        with self.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            item = self._get(db, claim.commitment_id)
+            if not self._idle_claim_current(db, item, claim) or not still_available():
+                return False
+            return bool(db.execute('''
+                INSERT OR IGNORE INTO commitment_idle_dispatches
+                    (id, commitment_id, source_session_id, due, started_at, state)
+                VALUES (?, ?, ?, ?, ?, 'dispatched')
+            ''', (claim.update_id, claim.commitment_id, claim.source_session_id, claim.due, time.time())).rowcount)
+
+    def finish_idle_dispatch(self, claim: IdleClaim, *, completed, source_available):
+        with self.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            authorized = source_available and self._idle_claim_current(db, self._get(db, claim.commitment_id), claim)
+            outcome = ('authorization_lost' if not authorized else
+                       'finished_without_progress' if completed else 'failed')
+            db.execute('''
+                UPDATE commitment_idle_dispatches
+                SET finished_at = MAX(started_at, ?), state = CASE
+                    WHEN EXISTS (SELECT 1 FROM commitment_progress_updates p
+                        WHERE p.commitment_id = commitment_idle_dispatches.commitment_id
+                          AND p.source_session_id = commitment_idle_dispatches.source_session_id
+                          AND p.update_id = commitment_idle_dispatches.id) THEN 'progress_published'
+                    ELSE ? END
+                WHERE id = ? AND commitment_id = ? AND source_session_id = ? AND finished_at IS NULL
+            ''', (time.time(), outcome, claim.update_id, claim.commitment_id, claim.source_session_id))
+
+    def origin_snapshot(self, source):
+        """Read one origin-only snapshot; associations do not transfer Activity."""
+        with self.connection() as db:
+            db.execute('BEGIN')
+            return {
+                'commitments': [json.loads(row[0]) for row in db.execute('''
+                    SELECT body FROM commitments WHERE source_session_id = ? ORDER BY rowid DESC
+                ''', (source,))],
+                'reminders': [dict(row) for row in db.execute('''
+                    SELECT r.* FROM commitment_reminders r JOIN commitments c ON c.id = r.commitment_id
+                    WHERE c.source_session_id = ? ORDER BY r.created_at
+                ''', (source,))],
+                'progress_updates': [dict(row) for row in db.execute('''
+                    SELECT * FROM commitment_progress_updates WHERE source_session_id = ? ORDER BY rowid
+                ''', (source,))],
+                'idle_attempts': [dict(row) for row in db.execute('''
+                    SELECT d.*, p.update_id AS progress_update_id FROM commitment_idle_dispatches d
+                    LEFT JOIN commitment_progress_updates p ON p.commitment_id = d.commitment_id
+                        AND p.source_session_id = d.source_session_id AND p.update_id = d.id
+                    WHERE d.source_session_id = ? ORDER BY d.started_at DESC, d.id DESC LIMIT 100
+                ''', (source,))],
+            }
 
     def publish_progress(self, commitment_id, source_session_id, update_id, text):
         if isinstance(update_id, str) and update_id.startswith('idle-'):

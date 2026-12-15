@@ -962,12 +962,12 @@
     },
     {
       "name": "commitments.list",
-      "summary": "Durable commitments, due reminders, and explicit progress updates for this profile.",
+      "summary": "Profile ledger; with an exact owner private source, an origin-only snapshot including scheduled review Activity.",
       "params": [
         {
           "name": "params",
           "schema": {
-            "$ref": "#/components/schemas/Params"
+            "$ref": "#/components/schemas/CommitmentListParams"
           }
         }
       ],
@@ -15553,6 +15553,76 @@
         "title": "CommitmentIDParams",
         "type": "object"
       },
+      "CommitmentIdleAttempt": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "commitment_id": {
+            "title": "Commitment Id",
+            "type": "string"
+          },
+          "source_session_id": {
+            "title": "Source Session Id",
+            "type": "string"
+          },
+          "due": {
+            "title": "Due",
+            "type": "number"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "number"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "state": {
+            "enum": [
+              "dispatched",
+              "finished_without_progress",
+              "progress_published",
+              "authorization_lost",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "progress_update_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Progress Update Id"
+          }
+        },
+        "required": [
+          "id",
+          "commitment_id",
+          "source_session_id",
+          "due",
+          "started_at",
+          "finished_at",
+          "state",
+          "progress_update_id"
+        ],
+        "title": "CommitmentIdleAttempt",
+        "type": "object"
+      },
       "CommitmentItemResult": {
         "additionalProperties": false,
         "properties": {
@@ -15571,6 +15641,27 @@
           "commitment"
         ],
         "title": "CommitmentItemResult",
+        "type": "object"
+      },
+      "CommitmentListParams": {
+        "additionalProperties": false,
+        "properties": {
+          "source_session_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Source Session Id"
+          }
+        },
+        "title": "CommitmentListParams",
         "type": "object"
       },
       "CommitmentListResult": {
@@ -15600,6 +15691,21 @@
             },
             "title": "Progress Updates",
             "type": "array"
+          },
+          "idle_attempts": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CommitmentIdleAttempt"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Idle Attempts"
           }
         },
         "required": [

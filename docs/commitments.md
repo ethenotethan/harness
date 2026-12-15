@@ -119,6 +119,34 @@ live publication authority. No message is inserted into chat history and no
 Commitment is edited. The scheduled worker may queue a private push for the
 new occurrence in the owned launch profile.
 
+### Scheduled review Activity
+
+On the owner-authenticated `/v1/ws`, check `gateway.capabilities` for
+`commitments.idle_attempts`, then call `commitments.list` with the exact durable
+private root `source_session_id`. This read-only snapshot filters all ledger
+arrays by origin and adds `idle_attempts` (newest first, at most 100). Linked
+secondary roots do not inherit Activity. A call without a source keeps the
+legacy profile-wide payload and omits `idle_attempts`.
+
+Example `idle_attempts` row (timestamps are Unix seconds):
+
+```json
+{"id":"idle-0123456789abcdef0123456789abcdef","commitment_id":"example-id","source_session_id":"private-root-a","due":1700000000,"started_at":1700000001,"finished_at":1700000003,"state":"progress_published","progress_update_id":"idle-0123456789abcdef0123456789abcdef"}
+```
+
+The scheduled runner records `dispatched` at its guarded dispatch boundary,
+after reservation and agent setup. This proves admission to dispatch, not that
+a provider received or completed a request. If the process dies before recording
+an outcome, the row replays as `dispatched` with `finished_at: null`: completion
+is unknown, not necessarily still running. That due occurrence is not retried.
+Terminal states are `progress_published`, `finished_without_progress`,
+`authorization_lost` (the original review binding is no longer valid), and
+`failed` (the run did not complete successfully). The progress link is non-null
+only when the exact progress occurrence has committed, even if the runner's
+terminal outcome was not recorded. Legacy reservations, reminders, and explicit
+operator progress are not backfilled as dispatches. These records contain no
+review prompt, transcript, tool arguments, or provider output.
+
 ## Private push
 
 New Needs Attention reminders and new scheduled Hank progress may queue an

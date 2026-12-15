@@ -257,7 +257,7 @@ def _completed_polls(path):
 
 
 @contextmanager
-def idle_daemon(home, label, *, setup=''):
+def idle_daemon(home, label, *, setup='', crash=False):
     import signal
 
     from tests.gateway.fixtures.local_recovery_probe import child_env
@@ -285,8 +285,8 @@ def idle_daemon(home, label, *, setup=''):
 
             wait_until(ready, timeout=35, what='isolated gateway ready')
             yield control(home, 'identify')
-            proc.send_signal(signal.SIGINT)
-            assert proc.wait(timeout=20) == 0, path.read_text()
+            proc.send_signal(signal.SIGKILL if crash else signal.SIGINT)
+            assert proc.wait(timeout=20) == (-signal.SIGKILL if crash else 0), path.read_text()
         finally:
             if proc.poll() is None:
                 proc.kill()

@@ -10,6 +10,8 @@ producer can extend them without tripping the strict gate.
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import Field, StrictInt
 
 from .base import JsonValue, Params, Payload, Result
@@ -1271,11 +1273,27 @@ class CommitmentProgressResult(Result):
     progress_update: CommitmentProgressUpdate
 
 
+class CommitmentListParams(Params):
+    source_session_id: str | None = Field(default=None, min_length=1, max_length=256)
+
+
+class CommitmentIdleAttempt(Result):
+    id: str
+    commitment_id: str
+    source_session_id: str
+    due: float
+    started_at: float
+    finished_at: float | None
+    state: Literal['dispatched', 'finished_without_progress', 'progress_published', 'authorization_lost', 'failed']
+    progress_update_id: str | None
+
+
 class CommitmentListResult(Result):
     supported: bool
     commitments: list[OpenModel]
     reminders: list[OpenModel]
     progress_updates: list[CommitmentProgressUpdate]
+    idle_attempts: list[CommitmentIdleAttempt] | None = None
 
 
 class CommitmentItemResult(Result):
@@ -1319,8 +1337,8 @@ method("commitments.push.set_mute", params=CommitmentPushMuteParams, result=Comm
        doc="Mute or unmute future private alerts without changing in-thread delivery.")
 
 
-method("commitments.list", params=Params, result=CommitmentListResult,
-       doc="Durable commitments, due reminders, and explicit progress updates for this profile.")
+method("commitments.list", params=CommitmentListParams, result=CommitmentListResult,
+       doc="Profile ledger; with an exact owner private source, an origin-only snapshot including scheduled review Activity.")
 method("commitments.publish_progress", params=CommitmentProgressParams, result=CommitmentProgressResult,
        doc="Publish a durable idempotent progress update to a commitment's exact private native source.")
 method("commitments.capture", params=CommitmentCaptureParams, result=CommitmentItemResult,

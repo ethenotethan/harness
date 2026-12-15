@@ -2549,11 +2549,15 @@ export interface CommitmentPushMuteParams {
   source_session_id: string
   muted: boolean
 }
+export interface CommitmentListParams {
+  source_session_id?: string | null
+}
 export interface CommitmentListResult {
   supported: boolean
   commitments: OpenModel[]
   reminders: OpenModel[]
   progress_updates: CommitmentProgressUpdate[]
+  idle_attempts?: CommitmentIdleAttempt[] | null
 }
 export interface CommitmentProgressUpdate {
   commitment_id: string
@@ -2561,6 +2565,16 @@ export interface CommitmentProgressUpdate {
   update_id: string
   text: string
   created_at: number
+}
+export interface CommitmentIdleAttempt {
+  id: string
+  commitment_id: string
+  source_session_id: string
+  due: number
+  started_at: number
+  finished_at: number | null
+  state: 'dispatched' | 'finished_without_progress' | 'progress_published' | 'authorization_lost' | 'failed'
+  progress_update_id: string | null
 }
 export interface CommitmentProgressParams {
   commitment_id: string
@@ -6929,8 +6943,8 @@ export interface RpcMethods {
   'commitments.follow.revoke': { params: CommitmentFollowChangeParams; result: CommitmentFollowResult }
   /** Immutable revision history for a durable commitment. */
   'commitments.history': { params: CommitmentIDParams; result: CommitmentHistoryResult }
-  /** Durable commitments, due reminders, and explicit progress updates for this profile. */
-  'commitments.list': { params: Params; result: CommitmentListResult }
+  /** Profile ledger; with an exact owner private source, an origin-only snapshot including scheduled review Activity. */
+  'commitments.list': { params: CommitmentListParams; result: CommitmentListResult }
   /** Publish a durable idempotent progress update to a commitment's exact private native source. */
   'commitments.publish_progress': { params: CommitmentProgressParams; result: CommitmentProgressResult }
   /** Read private Commitment push mute without changing follow consent. */

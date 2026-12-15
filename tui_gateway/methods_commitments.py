@@ -10,6 +10,20 @@ _profile_scoped = _registry.profile_scoped
 @_profile_scoped
 def commitment_list(rid, params):
     from tui_gateway.commitments import CommitmentStore
+    if (source := params.get("source_session_id")) is not None:
+        from hermes_state import SessionDB
+
+        home = getattr(current_transport(), "commitment_owner_home", None)
+        if home is None:
+            return _err(rid, 4403, "scheduled review Activity requires an authenticated Portal owner")
+        if not source.strip():
+            return _err(rid, 4001, "source_session_id must be nonblank")
+        with SessionDB(db_path=home / "state.db") as db:
+            row = db.get_session(source)
+        if (row is None or row["source"] not in {"desktop", "gui"}
+                or row["chat_type"] not in {None, "dm"} or row["parent_session_id"] is not None):
+            return _err(rid, 4001, "private native source session not found")
+        return _ok(rid, {"supported": True, **CommitmentStore(home).origin_snapshot(source)})
     store = CommitmentStore(get_hermes_home())
     store.sweep()
     return _ok(rid, {"supported": True, "commitments": store.list(), "reminders": store.reminders(),
